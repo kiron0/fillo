@@ -401,6 +401,60 @@ describe("popup", () => {
     expect(input.isConnected).toBe(true);
   });
 
+  it("shows a typed read-only preview for the mapped profile value", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Alpha",
+        values: { availability: "2026-04-09" },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const activeForm: ActiveFormContext = {
+      title: "Registration",
+      url: "https://docs.google.com/forms/d/e/1FAIpQLS-popup/viewform",
+      formKey: "popup-form",
+      fields: [
+        {
+          id: "availability",
+          label: "Availability Date",
+          normalizedLabel: "availability date",
+          type: "date",
+          required: false,
+        },
+      ],
+    };
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: "profile-1",
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: false,
+        showBackupSection: false,
+      },
+      __activeForm: activeForm,
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+    vi.stubGlobal("crypto", { randomUUID: () => "preset-1" });
+
+    await loadPopupModule();
+
+    const preview = document.querySelector<HTMLElement>(".profile-preview")!;
+    expect(preview.textContent).toContain("Profile input: availability");
+    expect(preview.textContent).toContain("2026-04-09");
+    expect(
+      preview.querySelector<HTMLInputElement>('input[type="date"]')?.value,
+    ).toBe("2026-04-09");
+    expect(
+      preview.querySelector<HTMLInputElement>('input[type="date"]')?.disabled,
+    ).toBe(true);
+  });
+
   it("handles mapping updates for field ids with CSS-special characters", async () => {
     const profiles: Profile[] = [
       {

@@ -1823,6 +1823,326 @@ describe("storage", () => {
     });
   });
 
+  it("drops semantically duplicate keys within a stored profile and keeps the first one", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          jobTitle: "Builder",
+          student_id: "2024-001",
+          "student-id": "2024-002",
+        },
+        inputTypes: {
+          designation: "text",
+          jobTitle: "text",
+          student_id: "text",
+          "student-id": "text",
+        },
+        aliases: {
+          designation: ["custom role"],
+          jobTitle: ["other role"],
+          student_id: ["roll number"],
+          "student-id": ["legacy id"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          student_id: "2024-001",
+        },
+        inputTypes: {
+          designation: "text",
+          student_id: "text",
+        },
+        aliases: {
+          designation: ["custom role", "other role"],
+          student_id: ["roll number", "legacy id"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          student_id: "2024-001",
+        },
+        inputTypes: {
+          designation: "text",
+          student_id: "text",
+        },
+        aliases: {
+          designation: ["custom role", "other role"],
+          student_id: ["roll number", "legacy id"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("merges safe aliases from dropped semantic-duplicate keys into the surviving key", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          jobTitle: "Builder",
+        },
+        aliases: {
+          designation: ["custom role"],
+          jobTitle: ["team lead", "job title", "role heading"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        aliases: {
+          designation: ["custom role", "team lead", "role heading"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        aliases: {
+          designation: ["custom role", "team lead", "role heading"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("preserves an explicit input type from a dropped semantic-duplicate key", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          jobTitle: "Builder",
+        },
+        inputTypes: {
+          jobTitle: "textarea",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        inputTypes: {
+          designation: "textarea",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        inputTypes: {
+          designation: "textarea",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("does not transfer an incompatible input type from a dropped semantic-duplicate key", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          jobTitle: true,
+        },
+        inputTypes: {
+          jobTitle: "boolean",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("prefers a compatible input type from a dropped duplicate over an incompatible canonical one", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          jobTitle: "Builder",
+        },
+        inputTypes: {
+          designation: "boolean",
+          jobTitle: "textarea",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        inputTypes: {
+          designation: "textarea",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        inputTypes: {
+          designation: "textarea",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("prefers a more specific compatible input type from a dropped duplicate over generic text", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          jobTitle: "Builder",
+        },
+        inputTypes: {
+          designation: "text",
+          jobTitle: "textarea",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        inputTypes: {
+          designation: "textarea",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        inputTypes: {
+          designation: "textarea",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
   it("normalizes stored profile aliases by trimming blanks and duplicates", async () => {
     const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
     chromeWithState.state.profiles = [
@@ -1845,7 +2165,7 @@ describe("storage", () => {
         name: "Alias Profile",
         values: { fullName: "Toufiq Hasan" },
         aliases: {
-          fullName: ["Full Name", "Legal Name"],
+          fullName: ["Legal Name"],
         },
         createdAt: 1,
         updatedAt: 1,
@@ -1859,7 +2179,258 @@ describe("storage", () => {
         name: "Alias Profile",
         values: { fullName: "Toufiq Hasan" },
         aliases: {
-          fullName: ["Full Name", "Legal Name"],
+          fullName: ["Legal Name"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("normalizes stored profile aliases by collapsing semantic duplicates", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: { fullName: "Toufiq Hasan" },
+        aliases: {
+          fullName: [" Full Name ", "full name", "FULL NAME", "Legal Name"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: { fullName: "Toufiq Hasan" },
+        aliases: {
+          fullName: ["Legal Name"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: { fullName: "Toufiq Hasan" },
+        aliases: {
+          fullName: ["Legal Name"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("normalizes stored profile aliases that only differ by key-style formatting", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: { customRole: "Engineer" },
+        aliases: {
+          customRole: ["job title", "job-title", "jobTitle", "Role"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: { customRole: "Engineer" },
+        aliases: {
+          customRole: ["job title", "Role"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: { customRole: "Engineer" },
+        aliases: {
+          customRole: ["job title", "Role"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("drops stored profile aliases that are already covered by the key semantics", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          fullName: "Toufiq Hasan",
+        },
+        aliases: {
+          designation: ["designation", "job title", "Role", "custom role"],
+          fullName: ["full name", "Full Name", "legal name"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          fullName: "Toufiq Hasan",
+        },
+        aliases: {
+          designation: ["custom role"],
+          fullName: ["legal name"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          fullName: "Toufiq Hasan",
+        },
+        aliases: {
+          designation: ["custom role"],
+          fullName: ["legal name"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("drops stored profile aliases that conflict with another key's semantic slot", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          email: "toufiq@example.com",
+          designation: "Engineer",
+          customRole: "Builder",
+        },
+        aliases: {
+          customRole: ["email", "job title", "team lead"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          email: "toufiq@example.com",
+          designation: "Engineer",
+          customRole: "Builder",
+        },
+        aliases: {
+          customRole: ["team lead"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          email: "toufiq@example.com",
+          designation: "Engineer",
+          customRole: "Builder",
+        },
+        aliases: {
+          customRole: ["team lead"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("drops stored profile aliases that collide with another alias on a different key", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          fullName: "Toufiq Hasan",
+          preferredName: "Toufiq",
+        },
+        aliases: {
+          fullName: ["nickname", "legal name"],
+          preferredName: ["nickname", "display name"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          fullName: "Toufiq Hasan",
+          preferredName: "Toufiq",
+        },
+        aliases: {
+          fullName: ["nickname", "legal name"],
+          preferredName: ["display name"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          fullName: "Toufiq Hasan",
+          preferredName: "Toufiq",
+        },
+        aliases: {
+          fullName: ["nickname", "legal name"],
+          preferredName: ["display name"],
         },
         createdAt: 1,
         updatedAt: 1,
@@ -1926,9 +2497,6 @@ describe("storage", () => {
         id: "profile-1",
         name: "Alias Profile",
         values: { fullName: "Toufiq Hasan" },
-        aliases: {
-          fullName: ["Full Name"],
-        },
         createdAt: 1,
         updatedAt: 1,
       },
@@ -1940,9 +2508,6 @@ describe("storage", () => {
         id: "profile-1",
         name: "Alias Profile",
         values: { fullName: "Toufiq Hasan" },
-        aliases: {
-          fullName: ["Full Name"],
-        },
         createdAt: 1,
         updatedAt: 1,
       },

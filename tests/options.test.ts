@@ -180,14 +180,15 @@ describe("options", () => {
 
     const rows = Array.from(document.querySelectorAll<HTMLElement>(".value-row"));
     const newRow = rows[rows.length - 1]!;
-    const keyInput = newRow.querySelector<HTMLInputElement>("input")!;
-    const typeSelect = newRow.querySelector<HTMLSelectElement>("select")!;
-    const valueInput = newRow.querySelectorAll<HTMLInputElement>("input")[1]!;
+    const keyInput = newRow.querySelector<HTMLInputElement>('[data-role="profile-key"]')!;
+    const typeSelect = newRow.querySelector<HTMLSelectElement>('[data-role="profile-input-type"]')!;
 
     keyInput.value = "topics";
     keyInput.dispatchEvent(new Event("input", { bubbles: true }));
-    typeSelect.value = "array";
+    typeSelect.value = "checkbox";
     typeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+
+    const valueInput = newRow.querySelector<HTMLTextAreaElement>('[data-role="profile-value"]')!;
     valueInput.value = "Math, Physics";
     valueInput.dispatchEvent(new Event("input", { bubbles: true }));
 
@@ -196,6 +197,1128 @@ describe("options", () => {
     await vi.waitFor(() => {
       expect((mock.state.profiles as Profile[])[0].values.topics).toEqual(["Math", "Physics"]);
     });
+  });
+
+  it("ignores a completely blank added row when saving a profile", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          fullName: "Toufiq Hasan",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    document.querySelector<HTMLButtonElement>(".card-actions button")!.click();
+    expect(document.querySelectorAll(".value-row")).toHaveLength(2);
+
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect((mock.state.profiles as Profile[])[0].values).toEqual({
+        fullName: "Toufiq Hasan",
+      });
+    });
+
+    await vi.waitFor(() => {
+      expect(document.querySelector("#status")?.textContent).toContain('Saved profile "Personal".');
+    });
+  });
+
+  it("ignores an untouched blank row after switching it to yes-no", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          fullName: "Toufiq Hasan",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    document.querySelector<HTMLButtonElement>(".card-actions button")!.click();
+
+    const rows = Array.from(document.querySelectorAll<HTMLElement>(".value-row"));
+    const newRow = rows[rows.length - 1]!;
+    const typeSelect = newRow.querySelector<HTMLSelectElement>('[data-role="profile-input-type"]')!;
+    typeSelect.value = "boolean";
+    typeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect((mock.state.profiles as Profile[])[0].values).toEqual({
+        fullName: "Toufiq Hasan",
+      });
+    });
+  });
+
+  it("persists profile input types so the editor reopens with the same control", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          bio: "Line one",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    const row = document.querySelector<HTMLElement>(".value-row")!;
+    const typeSelect = row.querySelector<HTMLSelectElement>('[data-role="profile-input-type"]')!;
+    typeSelect.value = "textarea";
+    typeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+
+    const valueInput = row.querySelector<HTMLTextAreaElement>('[data-role="profile-value"]')!;
+    valueInput.value = "Line one\nLine two";
+    valueInput.dispatchEvent(new Event("input", { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect((mock.state.profiles as Profile[])[0].inputTypes).toEqual({
+        bio: "textarea",
+      });
+    });
+  });
+
+  it("rejects duplicate profile keys and shows an inline validation error", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          fullName: "Toufiq Hasan",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    document.querySelector<HTMLButtonElement>(".card-actions button")!.click();
+
+    const rows = Array.from(document.querySelectorAll<HTMLElement>(".value-row"));
+    const newRow = rows[rows.length - 1]!;
+    const keyInput = newRow.querySelector<HTMLInputElement>('[data-role="profile-key"]')!;
+    const valueInput = newRow.querySelector<HTMLInputElement>('[data-role="profile-value"]')!;
+    keyInput.value = "fullName";
+    keyInput.dispatchEvent(new Event("input", { bubbles: true }));
+    valueInput.value = "Another Name";
+    valueInput.dispatchEvent(new Event("input", { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+    await Promise.resolve();
+
+    expect(document.querySelector("#status")?.textContent).toContain(
+      'Profile key "fullName" is duplicated.',
+    );
+    expect(newRow.dataset.invalid).toBe("true");
+    expect((mock.state.profiles as Profile[])[0].values).toEqual({
+      fullName: "Toufiq Hasan",
+    });
+  });
+
+  it("rejects label-like profile keys with spaces and keeps saved data unchanged", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          fullName: "Toufiq Hasan",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    document.querySelector<HTMLButtonElement>(".card-actions button")!.click();
+
+    const rows = Array.from(document.querySelectorAll<HTMLElement>(".value-row"));
+    const newRow = rows[rows.length - 1]!;
+    const keyInput = newRow.querySelector<HTMLInputElement>('[data-role="profile-key"]')!;
+    const valueInput = newRow.querySelector<HTMLInputElement>('[data-role="profile-value"]')!;
+    keyInput.value = "Full Name";
+    keyInput.dispatchEvent(new Event("input", { bubbles: true }));
+    valueInput.value = "Another Name";
+    valueInput.dispatchEvent(new Event("input", { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+    await Promise.resolve();
+
+    expect(document.querySelector("#status")?.textContent).toContain(
+      "Profile key must start with a letter and use only letters, numbers, _ or -.",
+    );
+    expect(newRow.dataset.invalid).toBe("true");
+    expect((mock.state.profiles as Profile[])[0].values).toEqual({
+      fullName: "Toufiq Hasan",
+    });
+  });
+
+  it("rejects keys that are semantically duplicated by formatting differences", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          student_id: "2024-001",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    document.querySelector<HTMLButtonElement>(".card-actions button")!.click();
+
+    const rows = Array.from(document.querySelectorAll<HTMLElement>(".value-row"));
+    const newRow = rows[rows.length - 1]!;
+    const keyInput = newRow.querySelector<HTMLInputElement>('[data-role="profile-key"]')!;
+    const valueInput = newRow.querySelector<HTMLInputElement>('[data-role="profile-value"]')!;
+    keyInput.value = "student-id";
+    keyInput.dispatchEvent(new Event("input", { bubbles: true }));
+    valueInput.value = "2024-002";
+    valueInput.dispatchEvent(new Event("input", { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+    await Promise.resolve();
+
+    expect(document.querySelector("#status")?.textContent).toContain(
+      'Profile key "student-id" conflicts with "student_id".',
+    );
+    expect(newRow.dataset.invalid).toBe("true");
+  });
+
+  it("rejects a key that conflicts with another key's built-in matching labels", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          designation: "Engineer",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    document.querySelector<HTMLButtonElement>(".card-actions button")!.click();
+
+    const rows = Array.from(document.querySelectorAll<HTMLElement>(".value-row"));
+    const newRow = rows[rows.length - 1]!;
+    const keyInput = newRow.querySelector<HTMLInputElement>('[data-role="profile-key"]')!;
+    const valueInput = newRow.querySelector<HTMLInputElement>('[data-role="profile-value"]')!;
+    keyInput.value = "jobTitle";
+    keyInput.dispatchEvent(new Event("input", { bubbles: true }));
+    valueInput.value = "Builder";
+    valueInput.dispatchEvent(new Event("input", { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect(document.querySelector("#status")?.textContent).toContain(
+        'Profile key "jobTitle" conflicts with "designation".',
+      );
+      expect(newRow.dataset.invalid).toBe("true");
+    });
+  });
+
+  it("rejects a key that conflicts with another key's built-in labels even when the saved key casing differs", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          Designation: "Engineer",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    document.querySelector<HTMLButtonElement>(".card-actions button")!.click();
+
+    const rows = Array.from(document.querySelectorAll<HTMLElement>(".value-row"));
+    const newRow = rows[rows.length - 1]!;
+    const keyInput = newRow.querySelector<HTMLInputElement>('[data-role="profile-key"]')!;
+    const valueInput = newRow.querySelector<HTMLInputElement>('[data-role="profile-value"]')!;
+    keyInput.value = "jobTitle";
+    keyInput.dispatchEvent(new Event("input", { bubbles: true }));
+    valueInput.value = "Builder";
+    valueInput.dispatchEvent(new Event("input", { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect(document.querySelector("#status")?.textContent).toContain(
+        'Profile key "jobTitle" conflicts with "Designation".',
+      );
+      expect(newRow.dataset.invalid).toBe("true");
+    });
+  });
+
+  it("rejects an alias that conflicts with another key", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          fullName: "Toufiq Hasan",
+          email: "toufiq@example.com",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    const rows = Array.from(document.querySelectorAll<HTMLElement>(".value-row"));
+    const firstRowAliases = rows[0]!.querySelector<HTMLInputElement>('[data-role="profile-aliases"]')!;
+    firstRowAliases.value = "email";
+    firstRowAliases.dispatchEvent(new Event("input", { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect(document.querySelector("#status")?.textContent).toContain(
+        'Alias "email" conflicts with key "email".',
+      );
+      expect(rows[0]!.dataset.invalid).toBe("true");
+    });
+  });
+
+  it("rejects an alias that conflicts with another key's built-in matching labels", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          designation: "Engineer",
+          customRole: "Builder",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    const rows = Array.from(document.querySelectorAll<HTMLElement>(".value-row"));
+    const secondRowAliases = rows[1]!.querySelector<HTMLInputElement>('[data-role="profile-aliases"]')!;
+    secondRowAliases.value = "job title";
+    secondRowAliases.dispatchEvent(new Event("input", { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect(document.querySelector("#status")?.textContent).toContain(
+        'Alias "job title" conflicts with key "designation".',
+      );
+      expect(rows[1]!.dataset.invalid).toBe("true");
+    });
+  });
+
+  it("rejects semantically duplicated aliases in the same field", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          customName: "Toufiq Hasan",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    const row = document.querySelector<HTMLElement>(".value-row")!;
+    const aliasInput = row.querySelector<HTMLInputElement>('[data-role="profile-aliases"]')!;
+    aliasInput.value = "Full Name, full name";
+    aliasInput.dispatchEvent(new Event("input", { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect(document.querySelector("#status")?.textContent).toContain(
+        'Alias "full name" is duplicated in this field.',
+      );
+      expect(row.dataset.invalid).toBe("true");
+    });
+
+    expect((mock.state.profiles as Profile[])[0].aliases).toBeUndefined();
+  });
+
+  it("rejects aliases in the same field that only differ by hyphen or spacing", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          customRole: "Engineer",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    const row = document.querySelector<HTMLElement>(".value-row")!;
+    const aliasInput = row.querySelector<HTMLInputElement>('[data-role="profile-aliases"]')!;
+    aliasInput.value = "job title, job-title";
+    aliasInput.dispatchEvent(new Event("input", { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect(document.querySelector("#status")?.textContent).toContain(
+        'Alias "job-title" is duplicated in this field.',
+      );
+      expect(row.dataset.invalid).toBe("true");
+    });
+  });
+
+  it("rejects an alias that is already covered by the profile key itself", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          jobTitle: "Engineer",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    const row = document.querySelector<HTMLElement>(".value-row")!;
+    const aliasInput = row.querySelector<HTMLInputElement>('[data-role="profile-aliases"]')!;
+    aliasInput.value = "job title";
+    aliasInput.dispatchEvent(new Event("input", { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect(document.querySelector("#status")?.textContent).toContain(
+        'Alias "job title" is already covered by the profile key "jobTitle".',
+      );
+      expect(row.dataset.invalid).toBe("true");
+    });
+  });
+
+  it("rejects an alias that is already covered by the key's built-in matching labels", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          designation: "Engineer",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    const row = document.querySelector<HTMLElement>(".value-row")!;
+    const aliasInput = row.querySelector<HTMLInputElement>('[data-role="profile-aliases"]')!;
+    aliasInput.value = "job title";
+    aliasInput.dispatchEvent(new Event("input", { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect(document.querySelector("#status")?.textContent).toContain(
+        'Alias "job title" is already covered by the profile key "designation".',
+      );
+      expect(row.dataset.invalid).toBe("true");
+    });
+  });
+
+  it("allows resaving an unchanged legacy alias that duplicates the key coverage while normalization drops it", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          designation: "Engineer",
+        },
+        aliases: {
+          designation: ["job title"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    const nameInput = document.querySelector<HTMLInputElement>('[data-role="profile-name"]')!;
+    nameInput.value = "Personal Updated";
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect((mock.state.profiles as Profile[])[0]).toMatchObject({
+        name: "Personal Updated",
+      });
+    });
+
+    expect((mock.state.profiles as Profile[])[0].aliases).toBeUndefined();
+  });
+
+  it("allows resaving an unchanged legacy key that predates strict validation", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          "Full Name": "Toufiq Hasan",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    const nameInput = document.querySelector<HTMLInputElement>('[data-role="profile-name"]')!;
+    nameInput.value = "Personal Updated";
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect((mock.state.profiles as Profile[])[0]).toMatchObject({
+        name: "Personal Updated",
+        values: {
+          "Full Name": "Toufiq Hasan",
+        },
+      });
+    });
+  });
+
+  it("allows resaving an unchanged legacy invalid typed value while editing other fields", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          score: "abc",
+        },
+        inputTypes: {
+          score: "number",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    const nameInput = document.querySelector<HTMLInputElement>('[data-role="profile-name"]')!;
+    nameInput.value = "Personal Updated";
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect((mock.state.profiles as Profile[])[0]).toMatchObject({
+        name: "Personal Updated",
+        values: {
+          score: "abc",
+        },
+        inputTypes: {
+          score: "number",
+        },
+      });
+    });
+  });
+
+  it("preserves an invalid legacy yes-no value instead of silently coercing it", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          consent: "maybe",
+        },
+        inputTypes: {
+          consent: "boolean",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    const valueSelect = document.querySelector<HTMLSelectElement>('[data-role="profile-value"]')!;
+    expect(valueSelect.value).toBe("maybe");
+    expect(valueSelect.options[0]?.textContent).toContain("Invalid saved value: maybe");
+
+    const nameInput = document.querySelector<HTMLInputElement>('[data-role="profile-name"]')!;
+    nameInput.value = "Personal Updated";
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect((mock.state.profiles as Profile[])[0]).toMatchObject({
+        name: "Personal Updated",
+        values: {
+          consent: "maybe",
+        },
+        inputTypes: {
+          consent: "boolean",
+        },
+      });
+    });
+  });
+
+  it("preserves an unchanged legacy checkbox string without rewriting it to an array", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          topics: "Math",
+        },
+        inputTypes: {
+          topics: "checkbox",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    const valueInput = document.querySelector<HTMLTextAreaElement>('[data-role="profile-value"]')!;
+    expect(valueInput.value).toBe("Math");
+
+    const nameInput = document.querySelector<HTMLInputElement>('[data-role="profile-name"]')!;
+    nameInput.value = "Personal Updated";
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect((mock.state.profiles as Profile[])[0]).toMatchObject({
+        name: "Personal Updated",
+        values: {
+          topics: "Math",
+        },
+        inputTypes: {
+          topics: "checkbox",
+        },
+      });
+    });
+  });
+
+  it("allows resaving an unchanged legacy invalid checkbox value while editing other fields", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          topics: "",
+        },
+        inputTypes: {
+          topics: "checkbox",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    const nameInput = document.querySelector<HTMLInputElement>('[data-role="profile-name"]')!;
+    nameInput.value = "Personal Updated";
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect((mock.state.profiles as Profile[])[0]).toMatchObject({
+        name: "Personal Updated",
+        values: {
+          topics: "",
+        },
+        inputTypes: {
+          topics: "checkbox",
+        },
+      });
+    });
+  });
+
+  it("preserves an invalid legacy date value instead of losing it in the editor", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          startDate: "2024-99-99",
+        },
+        inputTypes: {
+          startDate: "date",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    const valueInput = document.querySelector<HTMLInputElement>('[data-role="profile-value"]')!;
+    expect(valueInput.type).toBe("text");
+    expect(valueInput.inputMode).toBe("numeric");
+    expect(valueInput.value).toBe("2024-99-99");
+
+    const nameInput = document.querySelector<HTMLInputElement>('[data-role="profile-name"]')!;
+    nameInput.value = "Personal Updated";
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect((mock.state.profiles as Profile[])[0]).toMatchObject({
+        name: "Personal Updated",
+        values: {
+          startDate: "2024-99-99",
+        },
+        inputTypes: {
+          startDate: "date",
+        },
+      });
+    });
+  });
+
+  it("rejects placeholder-like example values during save", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          preferredSlot: "Morning",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    const row = document.querySelector<HTMLElement>(".value-row")!;
+    const typeSelect = row.querySelector<HTMLSelectElement>('[data-role="profile-input-type"]')!;
+    typeSelect.value = "dropdown";
+    typeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+
+    const valueInput = row.querySelector<HTMLInputElement>('[data-role="profile-value"]')!;
+    valueInput.value = "Selected option";
+    valueInput.dispatchEvent(new Event("input", { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+    await Promise.resolve();
+
+    expect(document.querySelector("#status")?.textContent).toContain(
+      "Replace the example placeholder with a real value.",
+    );
+    expect(row.dataset.invalid).toBe("true");
+    expect((mock.state.profiles as Profile[])[0].values.preferredSlot).toBe("Morning");
+  });
+
+  it("rejects placeholder-like example values even when casing differs", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          preferredSlot: "Morning",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    const row = document.querySelector<HTMLElement>(".value-row")!;
+    const typeSelect = row.querySelector<HTMLSelectElement>('[data-role="profile-input-type"]')!;
+    typeSelect.value = "dropdown";
+    typeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+
+    const valueInput = row.querySelector<HTMLInputElement>('[data-role="profile-value"]')!;
+    valueInput.value = "selected option";
+    valueInput.dispatchEvent(new Event("input", { bubbles: true }));
+
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+    await Promise.resolve();
+
+    expect(document.querySelector("#status")?.textContent).toContain(
+      "Replace the example placeholder with a real value.",
+    );
+    expect(row.dataset.invalid).toBe("true");
+    expect((mock.state.profiles as Profile[])[0].values.preferredSlot).toBe("Morning");
+  });
+
+  it("keeps an invalid numeric draft visible so the user can correct it", async () => {
+    const profiles: Profile[] = [
+      {
+        id: "profile-1",
+        name: "Personal",
+        values: {
+          score: "abc",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    const mock = createStorageMock({
+      profiles,
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    const row = document.querySelector<HTMLElement>(".value-row")!;
+    const typeSelect = row.querySelector<HTMLSelectElement>('[data-role="profile-input-type"]')!;
+    typeSelect.value = "number";
+    typeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+
+    const valueInput = row.querySelector<HTMLInputElement>('[data-role="profile-value"]')!;
+    expect(valueInput.type).toBe("text");
+    expect(valueInput.inputMode).toBe("decimal");
+    expect(valueInput.value).toBe("abc");
+
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+    await Promise.resolve();
+
+    expect(document.querySelector("#status")?.textContent).toContain("Enter a valid number.");
+    expect(row.dataset.invalid).toBe("true");
   });
 
   it("preserves unsaved edits on other profile cards when one profile is saved", async () => {
@@ -549,6 +1672,43 @@ describe("options", () => {
     });
   });
 
+  it("adds a new empty profile that can be saved without placeholder-value failures", async () => {
+    const mock = createStorageMock({
+      profiles: [],
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    document.querySelector<HTMLButtonElement>("#add-profile")!.click();
+
+    await vi.waitFor(() => {
+      expect((mock.state.profiles as Profile[])).toHaveLength(1);
+    });
+
+    const card = document.querySelector<HTMLElement>('[data-profile-id]')!;
+    expect(card.querySelectorAll(".value-row")).toHaveLength(0);
+
+    const nameInput = card.querySelector<HTMLInputElement>('[data-role="profile-name"]')!;
+    nameInput.value = "Applicant";
+    document.querySelector<HTMLButtonElement>(".card-actions .button.accent")!.click();
+
+    await vi.waitFor(() => {
+      expect((mock.state.profiles as Profile[])[0]).toMatchObject({
+        name: "Applicant",
+        values: {},
+      });
+    });
+  });
+
   it("refreshes a saved profile card from normalized storage state", async () => {
     const profiles: Profile[] = [
       {
@@ -576,8 +1736,8 @@ describe("options", () => {
     await loadOptionsModule();
 
     const card = document.querySelector<HTMLElement>('[data-profile-id="profile-1"]')!;
-    const aliasInput = card.querySelector<HTMLInputElement>('input[placeholder="Aliases"]')!;
-    aliasInput.value = " Full Name , , Full Name , Old Email ";
+    const aliasInput = card.querySelector<HTMLInputElement>('[data-role="profile-aliases"]')!;
+    aliasInput.value = " Legal Name , , Old Email ";
     aliasInput.dispatchEvent(new Event("input", { bubbles: true }));
 
     const addFieldButton = card.querySelector<HTMLButtonElement>(".card-actions button")!;
@@ -585,8 +1745,8 @@ describe("options", () => {
 
     const rows = Array.from(card.querySelectorAll<HTMLElement>(".value-row"));
     const newRow = rows[rows.length - 1]!;
-    const newKeyInput = newRow.querySelector<HTMLInputElement>("input")!;
-    const newAliasInput = newRow.querySelector<HTMLInputElement>('input[placeholder="Aliases"]')!;
+    const newKeyInput = newRow.querySelector<HTMLInputElement>('[data-role="profile-key"]')!;
+    const newAliasInput = newRow.querySelector<HTMLInputElement>('[data-role="profile-aliases"]')!;
     newKeyInput.value = "email";
     newKeyInput.dispatchEvent(new Event("input", { bubbles: true }));
     newAliasInput.value = " Email Address ";
@@ -601,8 +1761,11 @@ describe("options", () => {
         id: "profile-1",
         name: "Personal",
         values: { fullName: "Toufiq Hasan" },
+        inputTypes: {
+          fullName: "text",
+        },
         aliases: {
-          fullName: ["Full Name", "Old Email"],
+          fullName: ["Legal Name", "Old Email"],
         },
         createdAt: 1,
         updatedAt: expect.any(Number),
@@ -610,8 +1773,8 @@ describe("options", () => {
     });
 
     const refreshedCard = document.querySelector<HTMLElement>('[data-profile-id="profile-1"]')!;
-    const refreshedAliasInput = refreshedCard.querySelector<HTMLInputElement>('input[placeholder="Aliases"]')!;
-    expect(refreshedAliasInput.value).toBe("Full Name, Old Email");
+    const refreshedAliasInput = refreshedCard.querySelector<HTMLInputElement>('[data-role="profile-aliases"]')!;
+    expect(refreshedAliasInput.value).toBe("Legal Name, Old Email");
   });
 
   it("refreshes a saved profile card when storage rewrites the profile id", async () => {

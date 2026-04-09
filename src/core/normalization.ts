@@ -11,6 +11,13 @@ export const PROFILE_KEY_ALIASES: Record<string, string[]> = {
   designation: ["designation", "title", "job title", "role"],
 };
 
+const PROFILE_KEY_ALIASES_BY_SIGNATURE: Record<string, string[]> = Object.fromEntries(
+  Object.entries(PROFILE_KEY_ALIASES).map(([key, aliases]) => [
+    normalizeText(toProfileLabel(key)),
+    aliases,
+  ]),
+);
+
 export function normalizeText(value: string): string {
   return value
     .toLowerCase()
@@ -29,6 +36,10 @@ export function toProfileLabel(key: string): string {
     .replace(/^./, (char) => char.toUpperCase());
 }
 
+export function normalizeProfileCandidate(value: string): string {
+  return normalizeText(toProfileLabel(value));
+}
+
 export function tokenize(value: string): string[] {
   const normalized = normalizeText(value);
   return normalized ? normalized.split(" ") : [];
@@ -39,7 +50,7 @@ export function optionEquals(left: string, right: string): boolean {
 }
 
 export function profileKeyCandidates(key: string): string[] {
-  const label = normalizeText(toProfileLabel(key));
-  const aliases = PROFILE_KEY_ALIASES[key] ?? [];
-  return [key, label, ...aliases].map(normalizeText).filter(Boolean);
+  const label = normalizeProfileCandidate(key);
+  const aliases = PROFILE_KEY_ALIASES_BY_SIGNATURE[label] ?? [];
+  return Array.from(new Set([key, label, ...aliases].map(normalizeProfileCandidate).filter(Boolean)));
 }

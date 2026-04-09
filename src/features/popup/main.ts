@@ -1314,7 +1314,12 @@ function schedulePresetSave(): void {
 function createValueControl(
   field: DetectedField,
   value: FieldValue,
+  options: {
+    disabled?: boolean;
+  } = {},
 ): HTMLElement {
+  const { disabled = false } = options;
+
   if (!isPopupEditableField(field)) {
     const input = document.createElement("input");
     input.type = "text";
@@ -1333,6 +1338,7 @@ function createValueControl(
         typeof value === "string" || typeof value === "number"
           ? String(value)
           : "";
+      textarea.disabled = disabled;
       textarea.addEventListener("input", () =>
         updateFieldValue(field.id, textarea.value),
       );
@@ -1361,6 +1367,7 @@ function createValueControl(
         input.name = radioName;
         input.value = optionValue;
         input.checked = selectedValue === optionValue;
+        input.disabled = disabled;
         input.addEventListener("change", () => {
           if (!input.checked) {
             return;
@@ -1394,6 +1401,7 @@ function createValueControl(
         otherInput.className = "other-text-input";
         otherInput.placeholder = "Your answer";
         otherInput.value = otherText;
+        otherInput.disabled = disabled;
         otherInput.addEventListener("input", () =>
           updateFieldValue(field.id, {
             kind: "choice_with_other",
@@ -1432,6 +1440,7 @@ function createValueControl(
           input.name = radioName;
           input.value = optionValue;
           input.checked = selectedValue === optionValue;
+          input.disabled = disabled;
           input.addEventListener("change", () => {
             if (input.checked) {
               updateFieldValue(field.id, optionValue);
@@ -1477,6 +1486,7 @@ function createValueControl(
         input.name = radioName;
         input.value = optionValue;
         input.checked = selectedValue === optionValue;
+        input.disabled = disabled;
         input.addEventListener("change", () => {
           if (input.checked) {
             updateFieldValue(field.id, optionValue);
@@ -1502,6 +1512,7 @@ function createValueControl(
       empty.value = "";
       empty.textContent = "Select an option";
       select.append(empty);
+      select.disabled = disabled;
 
       const selectedValue = typeof value === "string" ? value : "";
       const dropdownOptions = getSelectableOptions(field);
@@ -1537,6 +1548,7 @@ function createValueControl(
       const input = document.createElement("input");
       input.type = field.type;
       input.value = typeof value === "string" ? value : "";
+      input.disabled = disabled;
       input.addEventListener("input", () =>
         updateFieldValue(field.id, input.value || null),
       );
@@ -1579,6 +1591,7 @@ function createValueControl(
         const checkbox = document.createElement("input");
         checkbox.type = "checkbox";
         checkbox.checked = selected.has(optionValue);
+        checkbox.disabled = disabled;
         checkbox.addEventListener("change", () => {
           const next = new Set(getCurrentSelectedValues());
           if (checkbox.checked) {
@@ -1616,6 +1629,7 @@ function createValueControl(
         otherInput.className = "other-text-input";
         otherInput.placeholder = "Your answer";
         otherInput.value = getCurrentOtherText();
+        otherInput.disabled = disabled;
         otherInput.addEventListener("input", () =>
           updateFieldValue(field.id, {
             kind: "choice_with_other",
@@ -1670,6 +1684,7 @@ function createValueControl(
             input.name = `popup-grid-${field.id}-row-${rowIndex}`;
           }
           input.value = column;
+          input.disabled = disabled;
           input.checked =
             mode === "checkbox"
               ? selectedValues.some((value) => optionEquals(value, column))
@@ -1735,12 +1750,54 @@ function createValueControl(
           ? String(value)
           : "";
       input.placeholder = "Your answer";
+      input.disabled = disabled;
       input.addEventListener("input", () =>
         updateFieldValue(field.id, input.value),
       );
       return input;
     }
   }
+}
+
+function summarizeProfileValue(value: Profile["values"][string] | undefined): string {
+  if (value === undefined) {
+    return "";
+  }
+
+  if (Array.isArray(value)) {
+    return value.join(", ");
+  }
+
+  return String(value);
+}
+
+function createMappedProfilePreview(
+  field: DetectedField,
+  profile: Profile,
+  mappingKey: string,
+): HTMLElement | null {
+  const mappedValue = coerceFieldValueForField(field, profile.values[mappingKey]);
+  if (mappedValue === undefined) {
+    return null;
+  }
+
+  const preview = document.createElement("div");
+  preview.className = "profile-preview";
+
+  const heading = document.createElement("div");
+  heading.className = "profile-preview-head";
+
+  const title = document.createElement("span");
+  title.className = "profile-preview-title";
+  title.textContent = `Profile input: ${mappingKey}`;
+
+  const summary = document.createElement("span");
+  summary.className = "profile-preview-summary";
+  summary.textContent = summarizeProfileValue(profile.values[mappingKey]);
+
+  heading.append(title, summary);
+  preview.append(heading, createValueControl(field, mappedValue, { disabled: true }));
+  return preview;
 }
 
 function renderFields(): void {
@@ -1880,7 +1937,8 @@ function renderFields(): void {
           for (const key of compatibleProfileKeys) {
             const option = document.createElement("option");
             option.value = key;
-            option.textContent = key;
+            const summary = summarizeProfileValue(profile.values[key]).trim();
+            option.textContent = summary ? `${key} • ${summary}` : key;
             option.selected = state.mappings[field.id] === key;
             mappingSelect.append(option);
           }
@@ -1892,6 +1950,18 @@ function renderFields(): void {
 
           mappingRow.append(mappingLabel, mappingSelect);
           body.append(mappingRow);
+        }
+
+        const mappedProfilePreviewKey = state.mappings[field.id];
+        if (mappedProfilePreviewKey) {
+          const preview = createMappedProfilePreview(
+            field,
+            profile,
+            mappedProfilePreviewKey,
+          );
+          if (preview) {
+            body.append(preview);
+          }
         }
       }
 

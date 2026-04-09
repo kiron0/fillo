@@ -1,6 +1,6 @@
 import type { DetectedField, FieldValue, FormHistoryEntry, Profile } from "./types";
 import { normalizeFieldValueForField } from "./field-value-normalization";
-import { normalizeText, profileKeyCandidates, tokenize } from "./normalization";
+import { normalizeProfileCandidate, normalizeText, profileKeyCandidates, tokenize } from "./normalization";
 
 export interface MatchedFieldValue {
   value: FieldValue;
@@ -63,7 +63,7 @@ export function suggestProfileKey(field: DetectedField, profile: Profile | null)
 
 function getProfileCandidates(profile: Profile, key: string): string[] {
   const aliases = profile.aliases?.[key] ?? [];
-  return [...profileKeyCandidates(key), ...aliases.map(normalizeText)].filter(Boolean);
+  return [...profileKeyCandidates(key), ...aliases.map(normalizeProfileCandidate)].filter(Boolean);
 }
 
 export function rankProfilesForFields(

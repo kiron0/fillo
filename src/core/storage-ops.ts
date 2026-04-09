@@ -1,7 +1,20 @@
 import { storageGet, storageSet } from "./browser-api";
 import { isChoiceWithOtherValue, isValidDateValue, isValidTimeValue, looksLikePlaceholderOption, normalizeFieldValueForField } from "./field-value-normalization";
+import { normalizeProfileCandidate, profileKeyCandidates } from "./normalization";
 import { DEFAULT_EXPORT_SELECTION, DEFAULT_SETTINGS } from "./types";
-import type { AppSettings, DetectedField, ExportSelection, FieldValue, FormHistoryEntry, FormPreset, GridValue, ImportedAppData, Profile } from "./types";
+import type {
+  AppSettings,
+  DetectedField,
+  ExportSelection,
+  FieldValue,
+  FormHistoryEntry,
+  FormPreset,
+  GridValue,
+  ImportedAppData,
+  Profile,
+  ProfileInputType,
+  ProfileValue,
+} from "./types";
 
 export const STORAGE_KEYS = {
   profiles: "profiles",
@@ -91,6 +104,41 @@ function isProfileValue(value: unknown): boolean {
   }
 
   return isStringArray(value);
+}
+
+function isProfileInputType(value: unknown): value is ProfileInputType {
+  return (
+    value === "text" ||
+    value === "textarea" ||
+    value === "date" ||
+    value === "time" ||
+    value === "number" ||
+    value === "boolean" ||
+    value === "radio" ||
+    value === "checkbox" ||
+    value === "dropdown" ||
+    value === "scale"
+  );
+}
+
+function isInputTypeCompatibleWithProfileValue(
+  inputType: ProfileInputType,
+  value: ProfileValue,
+): boolean {
+  switch (inputType) {
+    case "checkbox":
+      return Array.isArray(value);
+    case "boolean":
+      return typeof value === "boolean";
+    case "number":
+      return typeof value === "number";
+    default:
+      return typeof value === "string";
+  }
+}
+
+function getInputTypeSpecificity(inputType: ProfileInputType): number {
+  return inputType === "text" ? 0 : 1;
 }
 
 function isPrimitiveFieldValue(value: unknown): boolean {
@@ -212,6 +260,11 @@ function isProfile(value: unknown): value is Profile {
     hasOwnFiniteNumber(value, "createdAt") &&
     hasOwnFiniteNumber(value, "updatedAt") &&
     Object.values(value.values).every(isProfileValue) &&
+    (!("inputTypes" in value) ||
+      (hasOwnKey(value, "inputTypes") &&
+        isStringRecord(value.inputTypes) &&
+        hasOnlyOwnEnumerableProperties(value.inputTypes) &&
+        Object.values(value.inputTypes).every(isProfileInputType))) &&
     (!("aliases" in value) ||
       (hasOwnKey(value, "aliases") &&
         isStringRecord(value.aliases) &&
@@ -223,19 +276,167 @@ function isProfile(value: unknown): value is Profile {
 }
 
 function normalizeProfile(profile: Profile): Profile {
-  const { aliases, ...rest } = profile;
-  const liveValueKeys = new Set(Object.keys(profile.values));
+  const { aliases, inputTypes, ...rest } = profile;
+  const claimedKeyCandidates = new Set<string>();
+  const canonicalKeyBySourceKey = new Map<string, string>();
+  const normalizedValues = Object.fromEntries(
+    Object.entries(profile.values).filter(([key]) => {
+      const candidates = profileKeyCandidates(key);
+      const conflictingCandidate = candidates.find((candidate) => claimedKeyCandidates.has(candidate));
+      if (conflictingCandidate) {
+        const canonicalKey = canonicalKeyBySourceKey.get(conflictingCandidate);
+        if (canonicalKey) {
+          canonicalKeyBySourceKey.set(key, canonicalKey);
+        }
+        return false;
+      }
+
+      for (const candidate of candidates) {
+        claimedKeyCandidates.add(candidate);
+        canonicalKeyBySourceKey.set(candidate, key);
+      }
+      canonicalKeyBySourceKey.set(key, key);
+
+      return true;
+    }),
+  );
+  const liveValueKeys = new Set(Object.keys(normalizedValues));
+  const keyCandidateOwners = new Map<string, string>();
+  for (const key of liveValueKeys) {
+    for (const candidate of profileKeyCandidates(key)) {
+      if (!keyCandidateOwners.has(candidate)) {
+        keyCandidateOwners.set(candidate, key);
+      }
+    }
+  }
+  const normalizedInputTypes = inputTypes
+    ? Object.fromEntries(
+        (() => {
+          const inputTypesByCanonicalKey = new Map<
+            string,
+            {
+              inputType: ProfileInputType;
+              compatible: boolean;
+              fromCanonical: boolean;
+            }
+          >();
+
+          for (const [key, inputType] of Object.entries(inputTypes)) {
+            const canonicalKey = canonicalKeyBySourceKey.get(key) ?? key;
+            if (
+              !liveValueKeys.has(canonicalKey) ||
+              !isProfileInputType(inputType)
+            ) {
+              continue;
+            }
+
+            const candidate = {
+              inputType,
+              compatible: isInputTypeCompatibleWithProfileValue(
+                inputType,
+                normalizedValues[canonicalKey] as ProfileValue,
+              ),
+              fromCanonical: key === canonicalKey,
+            };
+            const selected = inputTypesByCanonicalKey.get(canonicalKey);
+
+            if (!selected) {
+              if (!candidate.fromCanonical && !candidate.compatible) {
+                continue;
+              }
+              inputTypesByCanonicalKey.set(canonicalKey, candidate);
+              continue;
+            }
+
+            if (!selected.compatible && candidate.compatible) {
+              inputTypesByCanonicalKey.set(canonicalKey, candidate);
+              continue;
+            }
+
+            if (
+              selected.compatible &&
+              candidate.compatible &&
+              getInputTypeSpecificity(candidate.inputType) >
+                getInputTypeSpecificity(selected.inputType)
+            ) {
+              inputTypesByCanonicalKey.set(canonicalKey, candidate);
+              continue;
+            }
+
+            if (
+              selected.compatible === candidate.compatible &&
+              candidate.fromCanonical &&
+              !selected.fromCanonical
+            ) {
+              inputTypesByCanonicalKey.set(canonicalKey, candidate);
+            }
+          }
+
+          return Array.from(inputTypesByCanonicalKey.entries()).map(
+            ([key, value]) => [key, value.inputType] as const,
+          );
+        })(),
+      )
+    : undefined;
   const normalizedAliases = aliases
     ? Object.fromEntries(
-        Object.entries(aliases)
-          .filter(([key]) => liveValueKeys.has(key))
-          .map(([key, aliases]) => [key, Array.from(new Set(aliases.map((alias) => alias.trim()).filter(Boolean)))])
-          .filter(([, aliases]) => aliases.length > 0),
+        (() => {
+          const seenAliasOwners = new Map<string, string>();
+          const aliasesByCanonicalKey = new Map<string, string[]>();
+
+          for (const [key, aliasList] of Object.entries(aliases)) {
+            const canonicalKey = canonicalKeyBySourceKey.get(key) ?? key;
+            if (!liveValueKeys.has(canonicalKey)) {
+              continue;
+            }
+
+            const existingAliases = aliasesByCanonicalKey.get(canonicalKey);
+            if (existingAliases) {
+              existingAliases.push(...aliasList);
+            } else {
+              aliasesByCanonicalKey.set(canonicalKey, [...aliasList]);
+            }
+          }
+
+          return Array.from(aliasesByCanonicalKey.entries())
+          .map(([key, aliases]) => {
+            const ownKeyCandidates = new Set(profileKeyCandidates(key));
+            const seenAliasSignatures = new Set<string>();
+            const uniqueAliases: string[] = [];
+
+            for (const alias of aliases) {
+              const trimmedAlias = alias.trim();
+              const aliasSignature = normalizeProfileCandidate(trimmedAlias);
+              const conflictingKeyOwner = keyCandidateOwners.get(aliasSignature);
+              const conflictingAliasOwner = seenAliasOwners.get(aliasSignature);
+              if (
+                !aliasSignature ||
+                ownKeyCandidates.has(aliasSignature) ||
+                (conflictingKeyOwner !== undefined && conflictingKeyOwner !== key) ||
+                (conflictingAliasOwner !== undefined && conflictingAliasOwner !== key) ||
+                seenAliasSignatures.has(aliasSignature)
+              ) {
+                continue;
+              }
+
+              seenAliasSignatures.add(aliasSignature);
+              seenAliasOwners.set(aliasSignature, key);
+              uniqueAliases.push(trimmedAlias);
+            }
+
+            return [key, uniqueAliases] as const;
+          })
+          .filter(([, aliases]) => aliases.length > 0);
+        })(),
       )
     : undefined;
 
   return {
     ...rest,
+    values: normalizedValues,
+    ...(normalizedInputTypes && Object.keys(normalizedInputTypes).length > 0
+      ? { inputTypes: normalizedInputTypes }
+      : {}),
     ...(normalizedAliases && Object.keys(normalizedAliases).length > 0 ? { aliases: normalizedAliases } : {}),
   };
 }

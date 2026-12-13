@@ -323,6 +323,25 @@ const delayedListboxHtml = `
 </html>
 `;
 
+const ariaLabelOnlyListboxHtml = `
+<!doctype html>
+<html>
+  <head>
+    <title>Aria Label Listbox</title>
+  </head>
+  <body>
+    <div role="listitem" class="Qr7Oae">
+      <div role="heading">All the options</div>
+      <div role="listbox" aria-label="Option 2" aria-expanded="false">
+        <div role="option" aria-selected="true">Choose</div>
+        <div role="option" aria-selected="false">Option 1</div>
+        <div role="option" aria-selected="false">Option 2</div>
+      </div>
+    </div>
+  </body>
+</html>
+`;
+
 const keyboardClearListboxHtml = `
 <!doctype html>
 <html>
@@ -446,6 +465,23 @@ const linearScaleHtml = `
 </html>
 `;
 
+const unlabeledRadioQuestionHtml = `
+<!doctype html>
+<html>
+  <head>
+    <title>Radio Question</title>
+  </head>
+  <body>
+    <div role="listitem" class="Qr7Oae">
+      <div role="heading">Pick one option</div>
+      <div role="radio" aria-checked="false"></div>
+      <div role="radio" aria-checked="false"></div>
+      <div role="radio" aria-checked="false"></div>
+    </div>
+  </body>
+</html>
+`;
+
 const dateTimeFormHtml = `
 <!doctype html>
 <html>
@@ -539,6 +575,33 @@ const duplicateLabelPlainFormHtml = `
     <div role="listitem" class="Qr7Oae">
       <div role="heading">Email</div>
       <input type="text" name="email_home" />
+    </div>
+    <div role="listitem" class="Qr7Oae">
+      <div role="heading">Email</div>
+      <input type="text" name="email_work" />
+    </div>
+  </body>
+</html>
+`;
+
+const interleavedDuplicateLabelPlainFormHtml = `
+<!doctype html>
+<html>
+  <head>
+    <title>Interleaved Duplicate Plain Labels</title>
+  </head>
+  <body>
+    <div role="listitem" class="Qr7Oae">
+      <div role="heading">Email</div>
+      <input type="text" name="email_home" />
+    </div>
+    <div role="listitem" class="Qr7Oae">
+      <div role="heading">Email</div>
+      <select name="email_preference">
+        <option value="">Choose</option>
+        <option value="home">Home</option>
+        <option value="work">Work</option>
+      </select>
     </div>
     <div role="listitem" class="Qr7Oae">
       <div role="heading">Email</div>
@@ -647,6 +710,36 @@ const checkboxGridHtml = `
 </html>
 `;
 
+const keyedGridHtml = `
+<!doctype html>
+<html>
+  <head>
+    <title>Keyed Grid</title>
+  </head>
+  <body>
+    <div role="listitem" class="Qr7Oae">
+      <div role="heading">Availability</div>
+      <div role="grid">
+        <div role="row">
+          <div role="columnheader">Morning</div>
+          <div role="columnheader">Afternoon</div>
+        </div>
+        <div role="row" id="row-monday">
+          <div role="rowheader">Monday</div>
+          <div role="radio" aria-checked="false">Morning</div>
+          <div role="radio" aria-checked="false">Afternoon</div>
+        </div>
+        <div role="row" id="row-tuesday">
+          <div role="rowheader">Tuesday</div>
+          <div role="radio" aria-checked="false">Morning</div>
+          <div role="radio" aria-checked="false">Afternoon</div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
+`;
+
 const flattenedRadioGridHtml = `
 <!doctype html>
 <html>
@@ -723,6 +816,26 @@ const publicLoadDataNestedTitleOnlyFormHtml = `
     <div role="listitem" class="Qr7Oae">
       <div role="heading">Full Name *</div>
       <input type="text" name="full_name" />
+    </div>
+  </body>
+</html>
+`;
+
+const publicLoadDataWithTrailingScriptFormHtml = `
+<!doctype html>
+<html>
+  <head>
+    <title>Broken Shell Title</title>
+    <script>
+      var FB_PUBLIC_LOAD_DATA_ = [null, ["ignored", [], null, null, null, null, null, null, "Structured Form Title"], "/forms"];
+      window.__afterLoadData = true;
+    </script>
+  </head>
+  <body>
+    <div role="heading" aria-level="1">Broken Shell Title</div>
+    <div role="listitem" class="Qr7Oae">
+      <div role="heading">Email *</div>
+      <input type="email" name="email" />
     </div>
   </body>
 </html>
@@ -934,6 +1047,20 @@ describe("content dom", () => {
       options: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
       scaleLowLabel: "Not excited",
       scaleHighLabel: "Extremely excited",
+    });
+  });
+
+  it("does not classify radios with missing labels as a numeric scale", () => {
+    document.documentElement.innerHTML = unlabeledRadioQuestionHtml;
+    const result = scanFormDocument(document, "https://docs.google.com/forms/d/e/1FAIpQLSrawradio/viewform");
+
+    expect(result.fields).toHaveLength(1);
+    expect(result.fields[0]).toMatchObject({
+      type: "radio",
+      label: "Pick one option",
+      options: [],
+      scaleLowLabel: undefined,
+      scaleHighLabel: undefined,
     });
   });
 
@@ -1506,6 +1633,29 @@ describe("content dom", () => {
     expect(listbox.getAttribute("data-selected")).toBe("Option 2");
   });
 
+  it("does not treat a static listbox aria-label as committed popup selection", async () => {
+    document.documentElement.innerHTML = ariaLabelOnlyListboxHtml;
+    const scan = scanFormDocument(document, "https://docs.google.com/forms/d/e/1FAIpQLSarialabel/viewform");
+
+    const listbox = document.querySelector('[role="listbox"]') as HTMLElement;
+    listbox.addEventListener("click", () => {
+      listbox.setAttribute("aria-expanded", "true");
+    });
+
+    const fillResult = await fillFormDocumentAsync(document, {
+      formKey: scan.formKey,
+      fields: scan.fields,
+      values: {
+        [scan.fields[0]!.id]: "Option 2",
+      },
+    });
+
+    expect(fillResult.filledFieldIds).toEqual([]);
+    expect(fillResult.skippedFieldIds).toEqual([scan.fields[0]!.id]);
+    expect(listbox.querySelectorAll<HTMLElement>('[role="option"]')[0]!.getAttribute("aria-selected")).toBe("true");
+    expect(listbox.querySelectorAll<HTMLElement>('[role="option"]')[2]!.getAttribute("aria-selected")).toBe("false");
+  });
+
   it("reports popup dropdowns as filled when selection is only visible on freshly rendered options", async () => {
     document.documentElement.innerHTML = delayedListboxHtml;
     const scan = scanFormDocument(document, "https://docs.google.com/forms/d/e/1FAIpQLSfreshoptions/viewform");
@@ -1533,6 +1683,68 @@ describe("content dom", () => {
     listbox.addEventListener("click", () => {
       listbox.setAttribute("aria-expanded", "true");
       renderOptions();
+    });
+
+    const fillResult = await fillFormDocumentAsync(document, {
+      formKey: scan.formKey,
+      fields: scan.fields,
+      values: {
+        all_the_options_0: "Option 2",
+      },
+    });
+
+    expect(fillResult.filledFieldIds).toEqual(["all_the_options_0"]);
+    expect(fillResult.skippedFieldIds).toEqual([]);
+  });
+
+  it("keeps popup verification open so delayed in-place option commits are not lost", async () => {
+    document.documentElement.innerHTML = delayedListboxHtml;
+    const scan = scanFormDocument(document, "https://docs.google.com/forms/d/e/1FAIpQLSopenverify/viewform");
+
+    const listbox = document.querySelector('[role="listbox"]') as HTMLElement;
+    const renderOptions = () => {
+      listbox.replaceChildren();
+
+      const choose = document.createElement("div");
+      choose.setAttribute("role", "option");
+      choose.setAttribute("aria-selected", "true");
+      choose.textContent = "Choose";
+
+      const option2 = document.createElement("div");
+      option2.setAttribute("role", "option");
+      option2.setAttribute("aria-selected", "false");
+      option2.textContent = "Option 2";
+      option2.addEventListener("click", () => {
+        window.setTimeout(() => {
+          if (listbox.getAttribute("aria-expanded") !== "true" || !option2.isConnected) {
+            return;
+          }
+          choose.setAttribute("aria-selected", "false");
+          option2.setAttribute("aria-selected", "true");
+        }, 65);
+      });
+
+      listbox.append(choose, option2);
+    };
+
+    listbox.addEventListener("click", (event) => {
+      if (event.target !== listbox) {
+        return;
+      }
+      const willOpen = listbox.getAttribute("aria-expanded") !== "true";
+      listbox.setAttribute("aria-expanded", willOpen ? "true" : "false");
+      if (willOpen) {
+        renderOptions();
+      } else {
+        listbox.replaceChildren();
+      }
+    });
+
+    listbox.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        listbox.setAttribute("aria-expanded", "false");
+        listbox.replaceChildren();
+      }
     });
 
     const fillResult = await fillFormDocumentAsync(document, {
@@ -1724,6 +1936,39 @@ describe("content dom", () => {
 
     expect(result.filledFieldIds).toEqual([scan.fields[0]!.id]);
     expect(listbox.getAttribute("data-selected")).toBe("Choose");
+  });
+
+  it("does not treat highlight-only aria-activedescendant as a committed dropdown answer", async () => {
+    document.documentElement.innerHTML = keyboardListboxHtml;
+    const scan = scanFormDocument(document, "https://docs.google.com/forms/d/e/1FAIpQLShighlightonly/viewform");
+
+    const listbox = document.querySelector('[role="listbox"]') as HTMLElement;
+    const options = Array.from(document.querySelectorAll<HTMLElement>('#session-options [role="option"]'));
+    let activeIndex = -1;
+
+    listbox.addEventListener("click", () => {
+      listbox.setAttribute("aria-expanded", "true");
+    });
+
+    listbox.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown") {
+        activeIndex = Math.min(activeIndex + 1, options.length - 1);
+        listbox.setAttribute("aria-activedescendant", options[activeIndex]!.id);
+      }
+      // Enter/Space intentionally do not commit selection.
+    });
+
+    const fillResult = await fillFormDocumentAsync(document, {
+      formKey: scan.formKey,
+      fields: scan.fields,
+      values: {
+        [scan.fields[0]!.id]: "Evening",
+      },
+    });
+
+    expect(fillResult.filledFieldIds).toEqual([]);
+    expect(fillResult.skippedFieldIds).toEqual([scan.fields[0]!.id]);
+    expect(listbox.getAttribute("data-selected")).toBeNull();
   });
 
   it("does not treat a native select placeholder as a real dropdown answer", () => {
@@ -1965,6 +2210,37 @@ describe("content dom", () => {
     expect(inputs[1]!.value).toBe("work@example.com");
   });
 
+  it("matches duplicate labels by ordinal within the same field type when other field types are interleaved", () => {
+    document.documentElement.innerHTML = interleavedDuplicateLabelPlainFormHtml;
+    const scan = scanFormDocument(document, "https://docs.google.com/forms/d/e/1FAIpQLSduplicateinterleaved/viewform");
+    const inputs = document.querySelectorAll<HTMLInputElement>('input[type="text"]');
+
+    const fillResult = fillFormDocument(document, {
+      formKey: scan.formKey,
+      fields: [
+        {
+          ...scan.fields[0]!,
+          id: "stale_duplicate_email_home_id",
+        },
+        {
+          ...scan.fields[1]!,
+          id: "stale_duplicate_email_preference_id",
+        },
+        {
+          ...scan.fields[2]!,
+          id: "stale_duplicate_email_id",
+        },
+      ],
+      values: {
+        stale_duplicate_email_id: "work@example.com",
+      },
+    });
+
+    expect(fillResult.filledFieldIds).toEqual(["stale_duplicate_email_id"]);
+    expect(inputs[0]!.value).toBe("");
+    expect(inputs[1]!.value).toBe("work@example.com");
+  });
+
   it("extracts rows, columns, and mode for grid questions during scan", () => {
     document.documentElement.innerHTML = gridOnlyFormHtml;
     const scan = scanFormDocument(document, "https://docs.google.com/forms/d/e/1FAIpQLSgridonly/viewform");
@@ -2009,6 +2285,76 @@ describe("content dom", () => {
     expect(fillResult.filledFieldIds).toEqual([scan.fields[0]!.id]);
     expect(gridRows[0]!.querySelectorAll<HTMLElement>('[role="radio"]')[1]!.getAttribute("aria-checked")).toBe("true");
     expect(gridRows[1]!.querySelectorAll<HTMLElement>('[role="radio"]')[0]!.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("fills keyed grid rows by scanned row identity instead of current DOM order", () => {
+    document.documentElement.innerHTML = keyedGridHtml;
+    setInteractiveRoleClicks(document);
+    const scan = scanFormDocument(document, "https://docs.google.com/forms/d/e/1FAIpQLSkeyedgrid/viewform");
+
+    const grid = document.querySelector<HTMLElement>('[role="grid"]')!;
+    const mondayRow = document.getElementById("row-monday")!;
+    const tuesdayRow = document.getElementById("row-tuesday")!;
+    grid.append(tuesdayRow, mondayRow);
+
+    const fillResult = fillFormDocument(document, {
+      formKey: scan.formKey,
+      fields: scan.fields,
+      values: {
+        [scan.fields[0]!.id]: {
+          kind: "grid",
+          rows: {
+            [scan.fields[0]!.gridRowIds?.[0] ?? "Monday"]: "Afternoon",
+            [scan.fields[0]!.gridRowIds?.[1] ?? "Tuesday"]: "Morning",
+          },
+        },
+      },
+    });
+
+    expect(fillResult.filledFieldIds).toEqual([scan.fields[0]!.id]);
+    expect(
+      mondayRow.querySelectorAll<HTMLElement>('[role="radio"]')[1]!.getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(
+      mondayRow.querySelectorAll<HTMLElement>('[role="radio"]')[0]!.getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(
+      tuesdayRow.querySelectorAll<HTMLElement>('[role="radio"]')[0]!.getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(
+      tuesdayRow.querySelectorAll<HTMLElement>('[role="radio"]')[1]!.getAttribute("aria-checked"),
+    ).toBe("false");
+  });
+
+  it("skips radio-grid fills when any row value is malformed without applying partial changes", () => {
+    document.documentElement.innerHTML = gridOnlyFormHtml;
+    setInteractiveRoleClicks(document);
+    const scan = scanFormDocument(document, "https://docs.google.com/forms/d/e/1FAIpQLSgridradioinvalid/viewform");
+
+    const gridRows = Array.from(document.querySelectorAll<HTMLElement>('[role="grid"] [role="row"]')).slice(1);
+    gridRows[0]!.querySelectorAll<HTMLElement>('[role="radio"]')[0]!.click();
+    expect(gridRows[0]!.querySelectorAll<HTMLElement>('[role="radio"]')[0]!.getAttribute("aria-checked")).toBe("true");
+
+    const fillResult = fillFormDocument(document, {
+      formKey: scan.formKey,
+      fields: scan.fields,
+      values: {
+        [scan.fields[0]!.id]: {
+          kind: "grid",
+          rows: {
+            "Monday": "B",
+            "Tuesday": ["A"],
+          },
+        } as never,
+      },
+    });
+
+    expect(fillResult.filledFieldIds).toEqual([]);
+    expect(fillResult.skippedFieldIds).toEqual([scan.fields[0]!.id]);
+    expect(gridRows[0]!.querySelectorAll<HTMLElement>('[role="radio"]')[0]!.getAttribute("aria-checked")).toBe("true");
+    expect(gridRows[0]!.querySelectorAll<HTMLElement>('[role="radio"]')[1]!.getAttribute("aria-checked")).toBe("false");
+    expect(gridRows[1]!.querySelectorAll<HTMLElement>('[role="radio"]')[0]!.getAttribute("aria-checked")).toBe("false");
+    expect(gridRows[1]!.querySelectorAll<HTMLElement>('[role="radio"]')[1]!.getAttribute("aria-checked")).toBe("false");
   });
 
   it("fills checkbox grid answers by row", () => {
@@ -2124,6 +2470,34 @@ describe("content dom", () => {
     expect(gridRows[0]!.querySelectorAll<HTMLElement>('[role="checkbox"]')[0]!.getAttribute("aria-checked")).toBe("true");
   });
 
+  it("fills checkbox-grid string row values as a single selection", () => {
+    document.documentElement.innerHTML = checkboxGridHtml;
+    setInteractiveRoleClicks(document);
+    const scan = scanFormDocument(document, "https://docs.google.com/forms/d/e/1FAIpQLSstringgrid/viewform");
+
+    const gridRows = Array.from(document.querySelectorAll<HTMLElement>('[role="grid"] [role="row"]')).slice(1);
+    gridRows[0]!.querySelectorAll<HTMLElement>('[role="checkbox"]')[0]!.click();
+    expect(gridRows[0]!.querySelectorAll<HTMLElement>('[role="checkbox"]')[0]!.getAttribute("aria-checked")).toBe("true");
+
+    const fillResult = fillFormDocument(document, {
+      formKey: scan.formKey,
+      fields: scan.fields,
+      values: {
+        [scan.fields[0]!.id]: {
+          kind: "grid",
+          rows: {
+            "Row 1": "A",
+          },
+        } as never,
+      },
+    });
+
+    expect(fillResult.filledFieldIds).toEqual([scan.fields[0]!.id]);
+    expect(fillResult.skippedFieldIds).toEqual([]);
+    expect(gridRows[0]!.querySelectorAll<HTMLElement>('[role="checkbox"]')[0]!.getAttribute("aria-checked")).toBe("true");
+    expect(gridRows[0]!.querySelectorAll<HTMLElement>('[role="checkbox"]')[1]!.getAttribute("aria-checked")).toBe("false");
+  });
+
   it("detects flattened radio grids from accessibility labels", () => {
     document.documentElement.innerHTML = flattenedRadioGridHtml;
     const scan = scanFormDocument(document, "https://docs.google.com/forms/d/e/1FAIpQLSflattened/viewform");
@@ -2189,6 +2563,15 @@ describe("content dom", () => {
     const scan = scanFormDocument(document, "https://docs.google.com/forms/d/e/1FAIpQLSnested/viewform");
 
     expect(scan.title).toBe("Student Registration");
+    expect(scan.fields).toHaveLength(1);
+  });
+
+  it("parses FB_PUBLIC_LOAD_DATA title even when additional script statements follow", () => {
+    document.documentElement.innerHTML = publicLoadDataWithTrailingScriptFormHtml;
+
+    const scan = scanFormDocument(document, "https://docs.google.com/forms/d/e/1FAIpQLStrailing/viewform");
+
+    expect(scan.title).toBe("Structured Form Title");
     expect(scan.fields).toHaveLength(1);
   });
 

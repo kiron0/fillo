@@ -111,6 +111,18 @@ function isStringArray(value: unknown): value is string[] {
   return true;
 }
 
+function hasUniqueStrings(value: string[]): boolean {
+  return new Set(value).size === value.length;
+}
+
+function hasUniqueDetectedFieldIds(fields: unknown[]): boolean {
+  const fieldIds = fields
+    .filter(isStringRecord)
+    .map((field) => field.id)
+    .filter((fieldId): fieldId is string => typeof fieldId === "string");
+  return hasUniqueStrings(fieldIds) && fieldIds.length === fields.length;
+}
+
 function hasOwnOptionalString(value: Record<string, unknown>, key: string): boolean {
   return !(key in value) || (hasOwnKey(value, key) && (value[key] === undefined || typeof value[key] === "string"));
 }
@@ -173,7 +185,8 @@ function isDetectedField(value: unknown): value is DetectedField {
           (hasOwnKey(field, "gridRowIds") &&
             (gridRowIds === undefined ||
               (isStringArray(gridRowIds) &&
-                gridRowIds.length === gridRows.length)))) &&
+                gridRowIds.length === gridRows.length &&
+                hasUniqueStrings(gridRowIds))))) &&
         hasOwnKey(field, "gridMode") &&
         (field.gridMode === "radio" || field.gridMode === "checkbox")
       : !("gridRows" in field) && !("gridRowIds" in field) && !("gridMode" in field);
@@ -210,7 +223,8 @@ function isScanResult(value: unknown): value is ScanResult {
     hasOwnString(value, "url") &&
     hasOwnString(value, "formKey") &&
     hasOwnKey(value, "fields") &&
-    isDenseArrayOf(value.fields, isDetectedField)
+    isDenseArrayOf(value.fields, isDetectedField) &&
+    hasUniqueDetectedFieldIds(value.fields)
   );
 }
 
@@ -239,7 +253,12 @@ function isFillRequest(value: unknown): value is FillRequest {
     return false;
   }
 
-  return !("fields" in value) || (hasOwnKey(value, "fields") && isDenseArrayOf(value.fields, isDetectedField));
+  return (
+    !("fields" in value) ||
+    (hasOwnKey(value, "fields") &&
+      isDenseArrayOf(value.fields, isDetectedField) &&
+      hasUniqueDetectedFieldIds(value.fields))
+  );
 }
 
 function isStorageMutationPayload(value: unknown): value is Extract<BackgroundRequest, { type: "RUN_STORAGE_MUTATION" }>["payload"] {

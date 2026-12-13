@@ -129,8 +129,21 @@ for (const [folder, sourceName, targetName] of runtimeEntrypoints) {
 
   const sourceMapPath = join(distDir, folder, `${sourceName}.map`);
   const targetMapPath = join(distDir, folder, `${targetName}.map`);
-  const sourceMap = await readFile(sourceMapPath, "utf8");
-  await writeFile(targetMapPath, sourceMap, "utf8");
+  const sourceMap = JSON.parse(await readFile(sourceMapPath, "utf8")) as {
+    file?: string;
+  };
+  await writeFile(
+    targetMapPath,
+    JSON.stringify(
+      {
+        ...sourceMap,
+        file: targetName,
+      },
+      null,
+      2,
+    ),
+    "utf8",
+  );
   await rm(sourcePath, { force: true });
   await rm(sourceMapPath, { force: true });
 }

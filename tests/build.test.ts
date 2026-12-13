@@ -14,5 +14,8 @@ describe("build script", () => {
     expect(buildScript).toContain("FILLO_FIREFOX_EXTENSION_ID");
     expect(buildScript).toContain("await rm(sourcePath, { force: true });");
     expect(buildScript).toContain("await rm(sourceMapPath, { force: true });");
+    expect(buildScript).toContain('const sourceMap = JSON.parse(await readFile(sourceMapPath, "utf8"))');
+    expect(buildScript).toContain("file: targetName");
+    expect(buildScript).toContain("JSON.stringify(");
   });
 });

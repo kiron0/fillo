@@ -315,6 +315,13 @@ describe("storage", () => {
     await expect(exportAppData(Object.create({ profiles: false }))).rejects.toThrow(
       "Export selection must contain only boolean backup section flags.",
     );
+
+    await expect(
+      exportAppData({
+        profiles: true,
+        extra: true,
+      } as unknown as { profiles: boolean }),
+    ).rejects.toThrow("Export selection must contain only boolean backup section flags.");
   });
 
   it("rejects malformed direct storage mutation payloads", async () => {
@@ -591,6 +598,21 @@ describe("storage", () => {
           showBackupSection: false,
         },
         selection: Object.create({ profiles: false }),
+      }),
+    ).rejects.toThrow("Import payload must be a valid version 1 backup with well-formed profiles, presets, settings, and history.");
+
+    await expect(
+      importAppData({
+        version: 1,
+        profiles: [],
+        presets: [],
+        settings: {
+          defaultProfileId: null,
+          autoLoadMatchingProfile: true,
+          confirmBeforeFill: true,
+          showBackupSection: false,
+        },
+        selection: { profiles: true, extra: true } as unknown as { profiles: boolean },
       }),
     ).rejects.toThrow("Import payload must be a valid version 1 backup with well-formed profiles, presets, settings, and history.");
   });
@@ -1308,6 +1330,41 @@ describe("storage", () => {
         updatedAt: 4,
       },
       {
+        id: "preset-7",
+        name: "Broken Preset 6",
+        formKey: "form-7",
+        formTitle: "Form 7",
+        fields: [
+          {
+            id: "availability",
+            label: "Availability",
+            normalizedLabel: "availability",
+            type: "grid",
+            required: false,
+            options: ["Morning", "Evening"],
+            gridRows: ["Monday", "Tuesday"],
+            gridRowIds: ["row-1", "row-1"],
+            gridMode: "checkbox",
+          },
+        ],
+        values: {},
+        createdAt: 5,
+        updatedAt: 5,
+      },
+      {
+        id: "preset-8",
+        name: "Broken Preset 7",
+        formKey: "form-8",
+        formTitle: "Form 8",
+        fields: [
+          { id: "field-1", label: "Full Name", normalizedLabel: "full name", type: "text", required: false },
+          { id: "field-1", label: "Email", normalizedLabel: "email", type: "text", required: false },
+        ],
+        values: {},
+        createdAt: 6,
+        updatedAt: 6,
+      },
+      {
         id: "preset-4",
         name: "Broken Preset 3",
         formKey: "form-4",
@@ -1393,6 +1450,8 @@ describe("storage", () => {
     expect(await getPresetByFormKey("form-4")).toBeNull();
     expect(await getPresetByFormKey("form-5")).toBeNull();
     expect(await getPresetByFormKey("form-6")).toBeNull();
+    expect(await getPresetByFormKey("form-7")).toBeNull();
+    expect(await getPresetByFormKey("form-8")).toBeNull();
     expect(await getSettings()).toEqual({
       defaultProfileId: null,
       autoLoadMatchingProfile: true,
@@ -2847,6 +2906,73 @@ describe("storage", () => {
         updatedAt: 1,
       },
     ]);
+  });
+
+  it("preserves single checkbox-grid selections stored as strings", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.presets = [
+      {
+        id: "preset-1",
+        name: "Availability",
+        formKey: "form-1",
+        formTitle: "Form 1",
+        fields: [
+          {
+            id: "availability",
+            label: "Availability",
+            normalizedLabel: "availability",
+            type: "grid",
+            required: false,
+            options: ["Morning", "Evening"],
+            gridRows: ["Monday", "Tuesday"],
+            gridRowIds: ["mon", "tue"],
+            gridMode: "checkbox",
+          },
+        ],
+        values: {
+          availability: {
+            kind: "grid",
+            rows: {
+              mon: "Morning",
+              tue: "Evening",
+            },
+          },
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getPresetByFormKey("form-1")).toEqual({
+      id: "preset-1",
+      name: "Availability",
+      formKey: "form-1",
+      formTitle: "Form 1",
+      fields: [
+        {
+          id: "availability",
+          label: "Availability",
+          normalizedLabel: "availability",
+          type: "grid",
+          required: false,
+          options: ["Morning", "Evening"],
+          gridRows: ["Monday", "Tuesday"],
+          gridRowIds: ["mon", "tue"],
+          gridMode: "checkbox",
+        },
+      ],
+      values: {
+        availability: {
+          kind: "grid",
+          rows: {
+            mon: ["Morning"],
+            tue: ["Evening"],
+          },
+        },
+      },
+      createdAt: 1,
+      updatedAt: 1,
+    });
   });
 
   it("normalizes stored choice-with-other preset values to current options", async () => {

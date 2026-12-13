@@ -890,6 +890,10 @@ function createProfileCard(profile: Profile): HTMLElement {
   const deleteButton = document.createElement("button");
   deleteButton.textContent = "Delete profile";
   deleteButton.addEventListener("click", () => {
+    if (!confirmAction(`Delete profile "${profile.name}"?`)) {
+      return;
+    }
+
     void deleteProfile(profile.id)
       .then(() => {
         state.profiles = state.profiles.filter((item) => item.id !== profile.id);
@@ -983,16 +987,20 @@ function createPresetCard(preset: FormPreset): HTMLElement {
 
   const deleteButton = document.createElement("button");
   deleteButton.textContent = "Delete";
-      deleteButton.addEventListener("click", () => {
-        void deletePreset(preset.id)
-          .then(() => {
-            state.presets = state.presets.filter((item) => item.id !== preset.id);
-            card.remove();
-            if (!state.presets.length) {
-              renderPresets();
-            }
-            renderPrivacySummary();
-            setStatus(`Deleted saved form "${preset.name}".`);
+  deleteButton.addEventListener("click", () => {
+    if (!confirmAction(`Delete saved form "${preset.name}"?`)) {
+      return;
+    }
+
+    void deletePreset(preset.id)
+      .then(() => {
+        state.presets = state.presets.filter((item) => item.id !== preset.id);
+        card.remove();
+        if (!state.presets.length) {
+          renderPresets();
+        }
+        renderPrivacySummary();
+        setStatus(`Deleted saved form "${preset.name}".`);
       })
       .catch((error) => {
         setStatus(error instanceof Error ? error.message : "Unable to delete saved form.");
@@ -1205,6 +1213,39 @@ function syncBackupSectionVisibility(): void {
   backupSection.classList.toggle("hidden", !showBackupSectionCheckbox.checked);
 }
 
+function confirmAction(message: string): boolean {
+  try {
+    const result = window.confirm(message);
+    return typeof result === "boolean" ? result : true;
+  } catch {
+    return true;
+  }
+}
+
+function createBackupFilename(timestamp: number): string {
+  return `fillo-backup-${new Date(timestamp).toISOString().replace(/[:.]/g, "-")}.json`;
+}
+
+function downloadBackupPayload(payloadText: string, timestamp: number): boolean {
+  if (typeof URL.createObjectURL !== "function" || typeof URL.revokeObjectURL !== "function") {
+    return false;
+  }
+
+  const link = document.createElement("a");
+  const objectUrl = URL.createObjectURL(
+    new Blob([payloadText], { type: "application/json" }),
+  );
+
+  link.href = objectUrl;
+  link.download = createBackupFilename(timestamp);
+  link.style.display = "none";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(objectUrl);
+  return true;
+}
+
 async function runTopLevelAction(task: () => Promise<void>, fallbackMessage: string): Promise<void> {
   try {
     await task();
@@ -1236,8 +1277,12 @@ async function persistSettingsFromControls(): Promise<void> {
           return;
         }
 
-        const storedSettings = await getSettings();
-        restoreSettingsControls(storedSettings);
+        try {
+          const storedSettings = await getSettings();
+          restoreSettingsControls(storedSettings);
+        } catch {
+          // If re-reading settings also fails, keep current controls and still show the original save error.
+        }
         setStatus(error instanceof Error ? error.message : "Unable to save settings.");
       }
     });
@@ -1294,8 +1339,11 @@ addProfileButton.addEventListener("click", () => {
 
 exportButton.addEventListener("click", () => {
   void runTopLevelAction(async () => {
-    backupPayload.value = JSON.stringify(await exportAppData(readExportSelectionControls()), null, 2);
-    setStatus("Exported local data to the text area.");
+    const exported = await exportAppData(readExportSelectionControls());
+    const payloadText = JSON.stringify(exported, null, 2);
+    backupPayload.value = payloadText;
+    const downloaded = downloadBackupPayload(payloadText, exported.exportedAt);
+    setStatus(downloaded ? "Downloaded local backup and copied it to the text area." : "Exported local data to the text area.");
   }, "Unable to export local data.");
 });
 
@@ -1321,7 +1369,7 @@ importButton.addEventListener("click", () => {
 
 clearDataButton.addEventListener("click", () => {
   void runTopLevelAction(async () => {
-    if (!window.confirm("Clear every saved profile, preset, history entry, and setting?")) {
+    if (!confirmAction("Clear every saved profile, preset, history entry, and setting?")) {
       return;
     }
     await clearAllData();
@@ -1333,6 +1381,9 @@ clearDataButton.addEventListener("click", () => {
 
 clearHistoryButton?.addEventListener("click", () => {
   void runTopLevelAction(async () => {
+    if (!confirmAction("Clear the saved form history for this browser?")) {
+      return;
+    }
     await clearHistory();
     await refresh();
     setStatus("Cleared form history.");

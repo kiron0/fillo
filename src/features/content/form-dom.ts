@@ -311,13 +311,71 @@ function parsePublicLoadData(root: Document): unknown[] | null {
       continue;
     }
 
-    const match = source.match(/FB_PUBLIC_LOAD_DATA_\s*=\s*(\[[\s\S]*\]);?\s*$/);
-    if (!match) {
+    const startMatch = source.match(/FB_PUBLIC_LOAD_DATA_\s*=\s*/);
+    if (!startMatch || startMatch.index === undefined) {
       continue;
     }
 
+    const arrayStart = source.indexOf("[", startMatch.index + startMatch[0].length);
+    if (arrayStart < 0) {
+      continue;
+    }
+
+    let depth = 0;
+    let inString: '"' | "'" | null = null;
+    let escaping = false;
+    let arrayEnd = -1;
+
+    for (let index = arrayStart; index < source.length; index += 1) {
+      const char = source[index];
+      if (!char) {
+        continue;
+      }
+
+      if (inString) {
+        if (escaping) {
+          escaping = false;
+          continue;
+        }
+
+        if (char === "\\") {
+          escaping = true;
+          continue;
+        }
+
+        if (char === inString) {
+          inString = null;
+        }
+        continue;
+      }
+
+      if (char === '"' || char === "'") {
+        inString = char;
+        continue;
+      }
+
+      if (char === "[") {
+        depth += 1;
+        continue;
+      }
+
+      if (char === "]") {
+        depth -= 1;
+        if (depth === 0) {
+          arrayEnd = index;
+          break;
+        }
+      }
+    }
+
+    if (arrayEnd < 0) {
+      continue;
+    }
+
+    const payload = source.slice(arrayStart, arrayEnd + 1);
+
     try {
-      const parsed = JSON.parse(match[1]);
+      const parsed = JSON.parse(payload);
       if (Array.isArray(parsed)) {
         return parsed;
       }
@@ -950,10 +1008,11 @@ function detectField(container: HTMLElement, index: number): FieldDescriptor | n
 
     const { options, otherOption } = buildChoiceOptions(radioOptions, container, "radio");
     const helpText = getHelpText(container);
-    const numericScale = !otherOption && radioOptions.every((option) => {
-      const labelText = getChoiceLabel(option);
-      return !labelText || /^\d+$/.test(labelText);
-    });
+    const numericScale =
+      !otherOption &&
+      options.length > 0 &&
+      options.length === radioOptions.length &&
+      options.every((option) => /^\d+$/.test(option));
     const scaleBounds = numericScale ? extractScaleBoundLabels(container, label, options, helpText) : {};
     return {
       field: {
@@ -1425,13 +1484,21 @@ function fillGridField(container: HTMLElement, field: DetectedField, value: Fiel
           const checkboxes = Array.from(row.querySelectorAll<HTMLElement>('[role="checkbox"]')).filter(isVisible);
           const controls = field.gridMode === "checkbox" ? checkboxes : radios;
           const label = extractGridRowLabel(row);
-          return controls.length > 0 && label ? { label, controls } : null;
+          const rowHeader = row.querySelector<HTMLElement>('[role="rowheader"]');
+          const id =
+            [
+              row.getAttribute("data-row-id"),
+              row.id,
+              rowHeader?.getAttribute("data-row-id"),
+              rowHeader?.id,
+            ].find((candidate) => typeof candidate === "string" && candidate.trim().length > 0) ?? null;
+          return controls.length > 0 && label ? { id, label, controls } : null;
         })
-        .filter((row): row is { label: string; controls: HTMLElement[] } => Boolean(row))
+        .filter((row): row is { id: string | null; label: string; controls: HTMLElement[] } => Boolean(row))
     : field.gridMode === "checkbox"
       ? Array.from(container.querySelectorAll<HTMLElement>('[role="checkbox"]'))
           .filter(isVisible)
-          .reduce<{ label: string; controls: HTMLElement[] }[]>((groups, control) => {
+          .reduce<{ id: string | null; label: string; controls: HTMLElement[] }[]>((groups, control) => {
             const parsed = parseFlattenedGridChoiceLabel(getChoiceLabel(control));
             if (!parsed) {
               return groups;
@@ -1439,7 +1506,7 @@ function fillGridField(container: HTMLElement, field: DetectedField, value: Fiel
 
             let group = groups.find((candidate) => optionEquals(candidate.label, parsed.row));
             if (!group) {
-              group = { label: parsed.row, controls: [] };
+              group = { id: null, label: parsed.row, controls: [] };
               groups.push(group);
             }
             group.controls.push(control);
@@ -1447,7 +1514,7 @@ function fillGridField(container: HTMLElement, field: DetectedField, value: Fiel
           }, [])
       : Array.from(container.querySelectorAll<HTMLElement>('[role="radio"]'))
           .filter(isVisible)
-          .reduce<{ label: string; controls: HTMLElement[] }[]>((groups, control) => {
+          .reduce<{ id: string | null; label: string; controls: HTMLElement[] }[]>((groups, control) => {
             const parsed = parseFlattenedGridChoiceLabel(getChoiceLabel(control));
             if (!parsed) {
               return groups;
@@ -1455,7 +1522,7 @@ function fillGridField(container: HTMLElement, field: DetectedField, value: Fiel
 
             let group = groups.find((candidate) => optionEquals(candidate.label, parsed.row));
             if (!group) {
-              group = { label: parsed.row, controls: [] };
+              group = { id: null, label: parsed.row, controls: [] };
               groups.push(group);
             }
             group.controls.push(control);
@@ -1466,15 +1533,21 @@ function fillGridField(container: HTMLElement, field: DetectedField, value: Fiel
     return false;
   }
 
-  let changedAny = false;
+  const normalizedColumnLabels = (field.options ?? []).map((column) => normalizeText(column));
+  const plans: Array<
+    | { mode: "radio"; row: { id: string | null; label: string; controls: HTMLElement[] }; targetIndex: number }
+    | { mode: "checkbox"; row: { id: string | null; label: string; controls: HTMLElement[] }; desired: Set<string> }
+  > = [];
 
   for (const [rowIndex, rowLabel] of field.gridRows.entries()) {
-    const row = dataRows[rowIndex];
+    const rowKey = field.gridRowIds?.[rowIndex] ?? rowLabel;
+    const row =
+      dataRows.find((candidate) => candidate.id !== null && candidate.id === rowKey) ??
+      dataRows.find((candidate) => optionEquals(candidate.label, rowLabel));
     if (!row) {
       return false;
     }
 
-    const rowKey = field.gridRowIds?.[rowIndex] ?? rowLabel;
     const rowValue = value.rows[rowKey] ?? value.rows[rowLabel];
     const columnLabels: string[] = field.options ?? [];
 
@@ -1484,7 +1557,7 @@ function fillGridField(container: HTMLElement, field: DetectedField, value: Fiel
 
     if (field.gridMode === "radio") {
       if (typeof rowValue !== "string") {
-        continue;
+        return false;
       }
 
       const targetIndex = columnLabels.findIndex((column) => optionEquals(column, rowValue));
@@ -1492,7 +1565,27 @@ function fillGridField(container: HTMLElement, field: DetectedField, value: Fiel
         return false;
       }
 
-      const target = row.controls[targetIndex]!;
+      plans.push({ mode: "radio", row, targetIndex });
+      continue;
+    }
+
+    const checkboxValues = typeof rowValue === "string" ? [rowValue] : rowValue;
+    if (!isStringArray(checkboxValues)) {
+      return false;
+    }
+
+    const desired = new Set(checkboxValues.map((item) => normalizeText(item)));
+    if (Array.from(desired).some((item) => !normalizedColumnLabels.includes(item))) {
+      return false;
+    }
+
+    plans.push({ mode: "checkbox", row, desired });
+  }
+
+  let changedAny = false;
+  for (const plan of plans) {
+    if (plan.mode === "radio") {
+      const target = plan.row.controls[plan.targetIndex]!;
       if (!isSelected(target)) {
         toggleRoleOption(target);
       }
@@ -1500,15 +1593,13 @@ function fillGridField(container: HTMLElement, field: DetectedField, value: Fiel
       continue;
     }
 
-    const desired = new Set(Array.isArray(rowValue) ? rowValue.map((item) => normalizeText(String(item))) : []);
-
-    for (const [index, control] of row.controls.entries()) {
-      const columnLabel = columnLabels[index];
+    for (const [index, control] of plan.row.controls.entries()) {
+      const columnLabel = field.options?.[index];
       if (!columnLabel) {
         continue;
       }
 
-      const shouldBeChecked = desired.has(normalizeText(columnLabel));
+      const shouldBeChecked = plan.desired.has(normalizeText(columnLabel));
       if (isSelected(control) !== shouldBeChecked) {
         toggleRoleOption(control);
       }
@@ -1774,13 +1865,12 @@ function didPopupSelectionCommit(control: HTMLElement, option: HTMLElement, valu
   }
 
   const activeDescendantId = control.getAttribute("aria-activedescendant");
-  if (activeDescendantId && option.id && activeDescendantId === option.id) {
+  const isExpanded = control.getAttribute("aria-expanded") === "true";
+  if (activeDescendantId && option.id && activeDescendantId === option.id && !isExpanded) {
     return true;
   }
 
   const controlValueCandidates = [
-    rawTextContent(control),
-    control.getAttribute("aria-label") ?? "",
     control.getAttribute("aria-valuetext") ?? "",
     control.getAttribute("data-selected") ?? "",
     control.getAttribute("data-value") ?? "",
@@ -1794,7 +1884,10 @@ async function verifyPopupSelectionFromFreshOptions(
   container: HTMLElement,
   value: string,
 ): Promise<boolean> {
-  dispatchPointerMouseClickSequence(control);
+  const isExpanded = control.getAttribute("aria-expanded") === "true";
+  if (!isExpanded) {
+    dispatchPointerMouseClickSequence(control);
+  }
   await sleep(POPUP_KEYBOARD_STEP_DELAY_MS);
 
   const freshCandidates = getPopupOptionNodes(control, container);
@@ -1811,14 +1904,13 @@ async function verifyPopupSelectionFromFreshOptions(
   const activeDescendantId = control.getAttribute("aria-activedescendant");
   if (activeDescendantId) {
     const activeOption = document.getElementById(activeDescendantId);
-    if (activeOption && optionEquals(rawTextContent(activeOption), value)) {
+    const isExpanded = control.getAttribute("aria-expanded") === "true";
+    if (activeOption && optionEquals(rawTextContent(activeOption), value) && !isExpanded) {
       return true;
     }
   }
 
   const controlValueCandidates = [
-    rawTextContent(control),
-    control.getAttribute("aria-label") ?? "",
     control.getAttribute("aria-valuetext") ?? "",
     control.getAttribute("data-selected") ?? "",
     control.getAttribute("data-value") ?? "",
@@ -1941,7 +2033,7 @@ function getDuplicateLabelOrdinal(fields: DetectedField[] | undefined, target: D
 
   let ordinal = 0;
   for (const field of fields) {
-    if (field.normalizedLabel === target.normalizedLabel) {
+    if (field.normalizedLabel === target.normalizedLabel && field.type === target.type) {
       if (field.id === target.id) {
         return ordinal;
       }

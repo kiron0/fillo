@@ -818,6 +818,105 @@ describe("background", () => {
     });
   });
 
+  it("returns a clear error when scanned grid fields reuse row ids", async () => {
+    const listener = await loadBackgroundWithChrome({
+      tabs: {
+        query(_queryInfo: chrome.tabs.QueryInfo, callback: (tabs: chrome.tabs.Tab[]) => void) {
+          callback([tabWithUrl("https://docs.google.com/forms/d/e/form-id/viewform")]);
+        },
+        sendMessage(_tabId: number, message: { type: string }, callback: (response: unknown) => void) {
+          if (message.type === "PING") {
+            callback({ ok: true, data: { ready: true, version: null } });
+            return;
+          }
+
+          callback({
+            ok: true,
+            data: {
+              formKey: "form-id",
+              title: "Test form",
+              url: "https://docs.google.com/forms/d/e/form-id/viewform",
+              fields: [
+                {
+                  id: "availability",
+                  label: "Availability",
+                  normalizedLabel: "availability",
+                  type: "grid",
+                  required: false,
+                  options: ["Morning", "Evening"],
+                  gridRows: ["Monday", "Tuesday"],
+                  gridRowIds: ["row-1", "row-1"],
+                  gridMode: "checkbox",
+                },
+              ],
+            },
+          });
+        },
+      },
+      scripting: {
+        executeScript: vi.fn(),
+      },
+    });
+    const sendResponse = vi.fn();
+
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+
+    await vi.waitFor(() => {
+      expect(sendResponse).toHaveBeenCalledWith({
+        ok: false,
+        error: "Content script scan response was malformed",
+      });
+    });
+  });
+
+  it("returns a clear error when scanned fields reuse field ids", async () => {
+    const listener = await loadBackgroundWithChrome({
+      tabs: {
+        query(_queryInfo: chrome.tabs.QueryInfo, callback: (tabs: chrome.tabs.Tab[]) => void) {
+          callback([tabWithUrl("https://docs.google.com/forms/d/e/form-id/viewform")]);
+        },
+        sendMessage(_tabId: number, message: { type: string }, callback: (response: unknown) => void) {
+          if (message.type === "PING") {
+            callback({ ok: true, data: { ready: true, version: null } });
+            return;
+          }
+
+          callback({
+            ok: true,
+            data: {
+              formKey: "form-id",
+              title: "Test form",
+              url: "https://docs.google.com/forms/d/e/form-id/viewform",
+              fields: [
+                textField(),
+                {
+                  id: "field-1",
+                  label: "Email",
+                  normalizedLabel: "email",
+                  type: "text",
+                  required: false,
+                },
+              ],
+            },
+          });
+        },
+      },
+      scripting: {
+        executeScript: vi.fn(),
+      },
+    });
+    const sendResponse = vi.fn();
+
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+
+    await vi.waitFor(() => {
+      expect(sendResponse).toHaveBeenCalledWith({
+        ok: false,
+        error: "Content script scan response was malformed",
+      });
+    });
+  });
+
   it("returns a clear error when scanned fields use inherited properties", async () => {
     const inheritedField = Object.create(textField());
     const listener = await loadBackgroundWithChrome({

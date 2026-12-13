@@ -38,6 +38,10 @@ function isStringRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function hasOnlyAllowedOwnKeys(value: Record<string, unknown>, allowedKeys: ReadonlySet<string>): boolean {
+  return Object.keys(value).every((key) => allowedKeys.has(key));
+}
+
 function hasOwnKey(value: Record<string, unknown>, key: string): boolean {
   return Object.hasOwn(value, key);
 }
@@ -68,6 +72,18 @@ function isDenseArrayOf(value: unknown, isItem: (item: unknown) => boolean): val
 
 function isStringArray(value: unknown): value is string[] {
   return isDenseArrayOf(value, (item) => typeof item === "string");
+}
+
+function hasUniqueStrings(value: string[]): boolean {
+  return new Set(value).size === value.length;
+}
+
+function hasUniqueDetectedFieldIds(fields: unknown[]): boolean {
+  const fieldIds = fields
+    .filter(isStringRecord)
+    .map((field) => field.id)
+    .filter((fieldId): fieldId is string => typeof fieldId === "string");
+  return hasUniqueStrings(fieldIds) && fieldIds.length === fields.length;
 }
 
 function hasOwnString(value: Record<string, unknown>, key: string): boolean {
@@ -188,7 +204,8 @@ function isDetectedField(value: unknown): boolean {
           (hasOwnKey(value, "gridRowIds") &&
             (gridRowIds === undefined ||
               (isStringArray(gridRowIds) &&
-                gridRowIds.length === gridRows.length)))) &&
+                gridRowIds.length === gridRows.length &&
+                hasUniqueStrings(gridRowIds))))) &&
         hasOwnKey(value, "gridMode") &&
         (value.gridMode === "radio" || value.gridMode === "checkbox")
       : !("gridRows" in value) && !("gridRowIds" in value) && !("gridMode" in value);
@@ -465,6 +482,7 @@ function isFormPreset(value: unknown): value is FormPreset {
     hasOwnFiniteNumber(value, "updatedAt") &&
     hasOwnKey(value, "fields") &&
     isDenseArrayOf(value.fields, isDetectedField) &&
+    hasUniqueDetectedFieldIds(value.fields) &&
     Object.values(value.values).every(isFieldValue) &&
     optionalOwnString(value, "formTitle") &&
     optionalOwnString(value, "formUrl") &&
@@ -500,8 +518,10 @@ function isFormHistoryEntry(value: unknown): value is FormHistoryEntry {
 }
 
 function isExportSelection(value: unknown): value is ExportSelection {
+  const allowedKeys = new Set(["profiles", "presets", "settings", "history"]);
   return (
     isStringRecord(value) &&
+    hasOnlyAllowedOwnKeys(value, allowedKeys) &&
     hasOwnKey(value, "profiles") &&
     typeof value.profiles === "boolean" &&
     hasOwnKey(value, "presets") &&
@@ -514,8 +534,10 @@ function isExportSelection(value: unknown): value is ExportSelection {
 }
 
 function isPartialExportSelection(value: unknown): value is Partial<ExportSelection> {
+  const allowedKeys = new Set(["profiles", "presets", "settings", "history"]);
   return (
     isStringRecord(value) &&
+    hasOnlyAllowedOwnKeys(value, allowedKeys) &&
     (!("profiles" in value) || (hasOwnKey(value, "profiles") && typeof value.profiles === "boolean")) &&
     (!("presets" in value) || (hasOwnKey(value, "presets") && typeof value.presets === "boolean")) &&
     (!("settings" in value) || (hasOwnKey(value, "settings") && typeof value.settings === "boolean")) &&

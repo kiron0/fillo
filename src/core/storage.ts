@@ -38,13 +38,19 @@ function isStringRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function hasOnlyAllowedOwnKeys(value: Record<string, unknown>, allowedKeys: ReadonlySet<string>): boolean {
+  return Object.keys(value).every((key) => allowedKeys.has(key));
+}
+
 function isOwnOptionalBoolean(value: Record<string, unknown>, key: keyof ExportSelection): boolean {
   return !(key in value) || (Object.hasOwn(value, key) && typeof value[key] === "boolean");
 }
 
 function isPartialExportSelection(value: unknown): value is Partial<ExportSelection> {
+  const allowedKeys = new Set(["profiles", "presets", "settings", "history"]);
   return (
     isStringRecord(value) &&
+    hasOnlyAllowedOwnKeys(value, allowedKeys) &&
     isOwnOptionalBoolean(value, "profiles") &&
     isOwnOptionalBoolean(value, "presets") &&
     isOwnOptionalBoolean(value, "settings") &&

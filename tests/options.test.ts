@@ -1414,6 +1414,129 @@ describe("options", () => {
     });
   });
 
+  it("does not clear form history when the confirmation is cancelled", async () => {
+    const mock = createStorageMock({
+      profiles: [],
+      presets: [],
+      history: [
+        {
+          id: "history-1",
+          formKey: "form-1",
+          formTitle: "Registration",
+          lastUsedProfileId: null,
+          lastUsedProfileName: null,
+          lastFilledAt: 1,
+          filledFieldCount: 2,
+          skippedFieldCount: 0,
+        },
+      ],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+    vi.stubGlobal("confirm", () => false);
+
+    await loadOptionsModule();
+
+    expect(document.querySelector("#history")?.textContent).toContain("Registration");
+
+    document.querySelector<HTMLButtonElement>("#clear-history")!.click();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(document.querySelector("#history")?.textContent).toContain("Registration");
+    expect((mock.state.history as Array<unknown>)?.length).toBe(1);
+    expect(document.querySelector<HTMLParagraphElement>("#status")!.textContent).not.toBe(
+      "Cleared form history.",
+    );
+  });
+
+  it("does not delete a profile when the confirmation is cancelled", async () => {
+    const mock = createStorageMock({
+      profiles: [
+        {
+          id: "profile-1",
+          name: "Alpha",
+          values: { fullName: "Alice" },
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+    vi.stubGlobal("confirm", () => false);
+
+    await loadOptionsModule();
+
+    document
+      .querySelector<HTMLElement>('[data-profile-id="profile-1"]')!
+      .querySelector<HTMLButtonElement>(".card-actions button:last-child")!
+      .click();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect((mock.state.profiles as Profile[])).toHaveLength(1);
+    expect(document.querySelector('[data-profile-id="profile-1"]')).not.toBeNull();
+    expect(document.querySelector<HTMLParagraphElement>("#status")!.textContent).not.toBe(
+      'Deleted profile "Alpha".',
+    );
+  });
+
+  it("does not delete a saved form when the confirmation is cancelled", async () => {
+    const mock = createStorageMock({
+      profiles: [],
+      presets: [
+        {
+          id: "preset-1",
+          name: "Registration",
+          formKey: "form-1",
+          formTitle: "Registration",
+          fields: [],
+          values: {},
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    vi.stubGlobal("chrome", mock.chrome);
+    vi.stubGlobal("confirm", () => false);
+
+    await loadOptionsModule();
+
+    document
+      .querySelector<HTMLElement>('[data-preset-id="preset-1"]')!
+      .querySelector<HTMLButtonElement>(".card-actions button:last-child")!
+      .click();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect((mock.state.presets as FormPreset[])).toHaveLength(1);
+    expect(document.querySelector('[data-preset-id="preset-1"]')).not.toBeNull();
+    expect(document.querySelector<HTMLParagraphElement>("#status")!.textContent).not.toBe(
+      'Deleted saved form "Registration".',
+    );
+  });
+
   it("updates rendered history names immediately after saving a renamed profile", async () => {
     const profiles: Profile[] = [
       {
@@ -1655,7 +1778,10 @@ describe("options", () => {
       },
     });
 
-    const runtimeWithLastError = mock.chrome.runtime as { lastError?: chrome.runtime.LastError };
+    const runtimeWithLastError = mock.chrome.runtime as {
+      lastError?: chrome.runtime.LastError;
+      sendMessage?: (message: unknown, callback: (response: unknown) => void) => void;
+    };
     mock.chrome.storage.local.set = (_value: Record<string, unknown>, callback: () => void) => {
       runtimeWithLastError.lastError = { message: "Disk full" } as chrome.runtime.LastError;
       callback();
@@ -1669,6 +1795,52 @@ describe("options", () => {
     document.querySelector<HTMLButtonElement>("#add-profile")!.click();
     await vi.waitFor(() => {
       expect(document.querySelector<HTMLParagraphElement>("#status")!.textContent).toBe("Disk full");
+    });
+  });
+
+  it("still shows a settings save error when save fallback and settings reload both fail", async () => {
+    const mock = createStorageMock({
+      profiles: [],
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: false,
+      },
+    });
+
+    const runtimeWithLastError = mock.chrome.runtime as {
+      lastError?: chrome.runtime.LastError;
+      sendMessage?: (message: unknown, callback: (response: unknown) => void) => void;
+    };
+    vi.stubGlobal("chrome", mock.chrome);
+
+    await loadOptionsModule();
+
+    vi.stubGlobal("navigator", {
+      locks: {
+        request() {
+          return Promise.reject(new Error("locks unavailable"));
+        },
+      },
+    });
+
+    runtimeWithLastError.sendMessage = (_message: unknown, callback: (response: unknown) => void) => {
+      callback({ ok: false, error: "runtime save failed" });
+    };
+    mock.chrome.storage.local.get = (_keys: string[], callback: (result: Record<string, unknown>) => void) => {
+      runtimeWithLastError.lastError = { message: "settings read failed" } as chrome.runtime.LastError;
+      callback({});
+      delete runtimeWithLastError.lastError;
+    };
+
+    const autoLoadCheckbox = document.querySelector<HTMLInputElement>("#auto-load-profile")!;
+    autoLoadCheckbox.checked = !autoLoadCheckbox.checked;
+    autoLoadCheckbox.dispatchEvent(new Event("change", { bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(document.querySelector<HTMLParagraphElement>("#status")!.textContent).toBe("runtime save failed");
     });
   });
 
@@ -1979,6 +2151,71 @@ describe("options", () => {
             '[data-preset-id="preset-1"] input',
           )?.value,
       ).toBe("Normalized Registration");
+    });
+  });
+
+  it("downloads the exported backup payload instead of only populating the text area", async () => {
+    const mock = createStorageMock({
+      profiles: [
+        {
+          id: "profile-1",
+          name: "Personal",
+          values: { fullName: "Toufiq Hasan" },
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      presets: [],
+      settings: {
+        defaultProfileId: null,
+        autoLoadMatchingProfile: true,
+        confirmBeforeFill: true,
+        showBackupSection: true,
+      },
+    });
+
+    const createObjectURL = vi.fn(() => "blob:fillo-backup");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("chrome", mock.chrome);
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    Object.defineProperty(URL, "createObjectURL", {
+      value: createObjectURL,
+      configurable: true,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      value: revokeObjectURL,
+      configurable: true,
+    });
+
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+
+    await loadOptionsModule();
+
+    document.querySelector<HTMLButtonElement>("#export-data")!.click();
+
+    await vi.waitFor(() => {
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:fillo-backup");
+      expect(document.querySelector<HTMLTextAreaElement>("#backup-payload")!.value).toContain(
+        '"version": 1',
+      );
+      expect(document.querySelector<HTMLParagraphElement>("#status")!.textContent).toContain(
+        "Downloaded local backup",
+      );
+    });
+
+    clickSpy.mockRestore();
+    Object.defineProperty(URL, "createObjectURL", {
+      value: originalCreateObjectURL,
+      configurable: true,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      value: originalRevokeObjectURL,
+      configurable: true,
     });
   });
 

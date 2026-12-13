@@ -205,14 +205,13 @@ function normalizeGridValue(field: DetectedField, value: FieldValue | ProfileVal
       continue;
     }
 
-    if (Array.isArray(rawRowValue)) {
-      const matchedOptions = rawRowValue
-        .map(String)
-        .map((item) => findMatchingOption(field, item))
-        .filter((item): item is string => Boolean(item));
-      if (matchedOptions.length > 0) {
-        normalizedRows[rowKey] = Array.from(new Set(matchedOptions));
-      }
+    const rawCheckboxValues = Array.isArray(rawRowValue) ? rawRowValue : [rawRowValue];
+    const matchedOptions = rawCheckboxValues
+      .map(String)
+      .map((item) => findMatchingOption(field, item))
+      .filter((item): item is string => Boolean(item));
+    if (matchedOptions.length > 0) {
+      normalizedRows[rowKey] = Array.from(new Set(matchedOptions));
     }
   }
 

@@ -31,7 +31,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
 
       - name: Resolve release metadata
         id: meta
@@ -87,6 +87,8 @@ jobs:
 
       - name: Build
         if: steps.check_release.outputs.exists == 'false'
+        env:
+          FILLO_FIREFOX_EXTENSION_ID: ${{ vars.FILLO_FIREFOX_EXTENSION_ID }}
         run: bun run build:all
 
       - name: Package release zips

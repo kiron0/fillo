@@ -1,6 +1,6 @@
 {
   "name": "fillo",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Browser extension for scanning Google Forms, reusing saved profile values, and filling supported fields without auto-submitting.",
   "type": "module",
   "scripts": {
@@ -8,9 +8,9 @@
     "build:all": "bun run build:chrome && bun run build:firefox",
     "build:chrome": "bun run scripts/build.ts chrome",
     "build:firefox": "bun run scripts/build.ts firefox",
-    "dev": "bun --watch run scripts/build.ts chrome",
-    "dev:chrome": "bun --watch run scripts/build.ts chrome",
-    "dev:firefox": "bun --watch run scripts/build.ts firefox",
+    "dev": "bun --watch run scripts/build.ts chrome --development",
+    "dev:chrome": "bun --watch run scripts/build.ts chrome --development",
+    "dev:firefox": "bun --watch run scripts/build.ts firefox --development",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "bunx tsc --noEmit"

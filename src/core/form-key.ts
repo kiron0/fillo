@@ -8,12 +8,21 @@ export function extractGoogleFormId(url: string): string | null {
     return null;
   }
 
-  if (parsed.hostname !== "docs.google.com") {
+  if (parsed.origin !== "https://docs.google.com" || parsed.username || parsed.password) {
     return null;
   }
 
   const match = parsed.pathname.match(/^\/forms\/(?:u\/\d+\/)?d\/(?:e\/)?([a-zA-Z0-9_-]+)\/(?:viewform|formResponse)\/?$/);
   return match?.[1] ?? null;
+}
+
+// Prefill parameters and fragments can contain answers. Keep only the live form path.
+export function cleanFormUrl(url: string): string | undefined {
+  if (!extractGoogleFormId(url)) {
+    return undefined;
+  }
+  const parsed = new URL(url);
+  return parsed.origin + parsed.pathname;
 }
 
 function hashString(value: string): string {

@@ -69,9 +69,27 @@ Instead of typing the same values over and over, you can keep reusable profiles,
 
 ## Privacy
 
-- Your saved profiles and presets stay in local browser extension storage.
-- **Fillo** fills values into the form only.
-- **Fillo** does not auto-submit the form for you.
+- Opening Fillo on a live HTTPS Google Form loads the form reader for that tab. Review each answer before choosing **Fill form**. The page can read the answers as soon as they are filled. Fillo does not submit the form.
+- Profiles, settings, saved forms, and the 25 most recent forms in history are stored locally. Edits to the review can save a copy of profile answers in a preset. Deleting a profile leaves saved forms in place. Use **Delete saved preset** to remove that copy.
+- Saved form links omit query strings and fragments. Fillo leaves the detected Google account email consent checkbox out of presets. Older records are filtered when read or exported and cleaned when that collection is saved again.
+- Backup files contain unencrypted JSON. Saved forms may contain answers even when profiles are excluded. Clearing local data does not remove downloaded backups.
+
+## Build and verify
+
+Use Bun and Node.js 24. Run these commands from the extension directory.
+
+```sh
+bun install --frozen-lockfile
+bun run typecheck
+bun run test
+bun run build:all
+```
+
+The production directories are `build-chrome/` and `build-firefox/`. The development commands `bun run dev:chrome` and `bun run dev:firefox` include source maps. Rebuild for production before packaging.
+
+Set `FILLO_FIREFOX_EXTENSION_ID` to the add-on's stable ID before building for signing. The release workflow reads the GitHub repository variable with the same name. A build without an ID is for temporary testing.
+
+Before publishing, test the packages in both browsers with a disposable Google Form. Verify review, exclusions, dropdowns, and section changes. Confirm that cancelling leaves answers untouched and that filling never submits. Test a selective backup restore using a separate browser profile.
 
 ## Best For
 

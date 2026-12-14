@@ -392,7 +392,7 @@ const verifiedEmailConsentHtml = `
       <div>Email *</div>
       <div class="consent-row">
         <div role="checkbox" aria-checked="false" aria-label="Record email"></div>
-        <span>Record toufiqhasankiron0@gmail.com as the email to be included with my response</span>
+        <span>Record respondent@example.com as the email to be included with my response</span>
       </div>
     </div>
   </body>
@@ -410,7 +410,7 @@ const verifiedEmailBeforeQuestionHtml = `
       <div>Email *</div>
       <div class="consent-row">
         <div role="checkbox" aria-checked="false" aria-label="Record email"></div>
-        <span>Record toufiqhasankiron0@gmail.com as the email to be included with my response</span>
+        <span>Record respondent@example.com as the email to be included with my response</span>
       </div>
     </div>
     <div role="listitem" class="Qr7Oae">
@@ -845,7 +845,7 @@ const fieldPollutedTitleFormHtml = `
 <!doctype html>
 <html>
   <head>
-    <title>&lt;div class="HB1eCd-X3SwIb-haAclf"&gt;JavaScript isn't enabled in your browser, so this file can't be opened. Enable and reload.&lt;/div&gt; Test Party Lorem ipsum dolor sit amet toufiqhasankiron2@gmail.com Switch accounts * Indicates required question Email</title>
+    <title>&lt;div class="HB1eCd-X3SwIb-haAclf"&gt;JavaScript isn't enabled in your browser, so this file can't be opened. Enable and reload.&lt;/div&gt; Test Party Lorem ipsum dolor sit amet respondent@example.com Switch accounts * Indicates required question Email</title>
     <meta property="og:title" content="Test Party" />
   </head>
   <body>
@@ -878,7 +878,7 @@ const pollutedSectionHeaderHtml = `
         </div>
         <br />
       </div>
-      Test Party Lorem ipsum dolor sit amet, consectetur adipiscing elit. toufiqhasankiron0@gmail.com Switch account * Indicates required question
+      Test Party Lorem ipsum dolor sit amet, consectetur adipiscing elit. respondent@example.com Switch account * Indicates required question
     </div>
     <div role="list">
       <div role="listitem" class="Qr7Oae">
@@ -1059,9 +1059,9 @@ describe("content dom", () => {
       type: "radio",
       label: "Pick one option",
       options: [],
-      scaleLowLabel: undefined,
-      scaleHighLabel: undefined,
     });
+    expect(result.fields[0]).not.toHaveProperty("scaleLowLabel");
+    expect(result.fields[0]).not.toHaveProperty("scaleHighLabel");
   });
 
   it("treats radio questions with an embedded other text input as radio fields", () => {
@@ -1354,6 +1354,20 @@ describe("content dom", () => {
 
     expect(fillResult.filledFieldIds).toEqual(["session_0"]);
     expect(listbox.getAttribute("data-selected")).toBe("Evening");
+  });
+
+  it("never selects an unrelated dropdown when the requested menu is empty", () => {
+    document.body.innerHTML = `
+      <div role="listitem"><div role="heading">Day</div><div role="listbox"></div></div>
+      <div role="listitem"><div role="heading">Other</div><div role="listbox">
+        <div role="option">Monday</div>
+      </div></div>`;
+    const scan = scanFormDocument(document, "https://docs.google.com/forms/d/e/demo/viewform");
+    const clicked = vi.fn();
+    document.querySelector('[role="option"]')!.addEventListener("click", clicked);
+    const result = fillFormDocument(document, { ...scan, values: { [scan.fields[0].id]: "Monday" } });
+    expect(result.skippedFieldIds).toEqual([scan.fields[0].id]);
+    expect(clicked).not.toHaveBeenCalled();
   });
 
   it("fills combobox options from the scoped popup", () => {
@@ -2037,14 +2051,14 @@ describe("content dom", () => {
       label: "Email",
       type: "checkbox",
       required: true,
-      options: ["Record toufiqhasankiron0@gmail.com as the email to be included with my response"],
+      options: ["Record respondent@example.com as the email to be included with my response"],
     });
 
     const fillResult = fillFormDocument(document, {
       formKey: scan.formKey,
       fields: scan.fields,
       values: {
-        [scan.fields[0].id]: ["Record toufiqhasankiron0@gmail.com as the email to be included with my response"],
+        [scan.fields[0].id]: ["Record respondent@example.com as the email to be included with my response"],
       },
     });
 
@@ -2626,4 +2640,43 @@ describe("content dom", () => {
     expect(scan.fields[1]?.sectionTitle).toBeUndefined();
   });
 
+
+  it.each([false, true])("rechecks changed questions and reindexes only on container replacement (%s)", async (replace) => {
+    document.body.innerHTML = Array.from({ length: 20 }, (_, i) =>
+      `<div role="listitem"><div role="heading">Question ${i}</div><input type="text" name="q${i}"></div>`,
+    ).join("");
+    const scan = scanFormDocument(document, "https://docs.google.com/forms/d/e/demo/viewform");
+    const inputs = document.querySelectorAll("input");
+    inputs[0].addEventListener("input", () => {
+      inputs[1].parentElement!.hidden = true;
+      inputs[2].previousElementSibling!.textContent = "Different question";
+      inputs[3].disabled = true;
+      inputs[4].readOnly = true;
+      if (replace) inputs[5].parentElement!.replaceWith(inputs[5].parentElement!.cloneNode(true));
+    });
+    const queries = vi.spyOn(document, "querySelectorAll");
+    const values = Object.fromEntries(scan.fields.map((field) => [field.id, "ok"]));
+    const result = await fillFormDocumentAsync(document, { ...scan, values });
+    expect(result.skippedFieldIds).toEqual(["q1", "q2", "q3", "q4"]);
+    expect(result.filledFieldIds).toHaveLength(16);
+    expect(document.querySelector<HTMLInputElement>('[name="q5"]')!.value).toBe("ok");
+    expect(queries.mock.calls.filter(([selector]) => selector.includes("listitem"))).toHaveLength(replace ? 2 : 1);
+  });
+
+  it("keeps a number unchanged when a profile string cannot be entered", () => {
+    document.body.innerHTML = '<div role="listitem"><div role="heading">Amount</div><input type="number" value="35" name="amount"></div>';
+    const scan = scanFormDocument(document, "https://docs.google.com/forms/d/e/demo/viewform");
+    const result = fillFormDocument(document, { ...scan, values: { amount: "thirty" } });
+    expect(result.skippedFieldIds).toEqual(["amount"]);
+    expect(document.querySelector("input")!.value).toBe("35");
+  });
+
+  it("does not reuse a duplicate question after its sibling disappears", () => {
+    document.documentElement.innerHTML = duplicateLabelPlainFormHtml;
+    const scan = scanFormDocument(document, "https://docs.google.com/forms/d/e/demo/viewform");
+    document.querySelector('[role="listitem"]')!.remove();
+    const result = fillFormDocument(document, { ...scan, values: { [scan.fields[0].id]: "private" } });
+    expect(result.filledFieldIds).toEqual([]);
+    expect(document.querySelector("input")!.value).toBe("");
+  });
 });

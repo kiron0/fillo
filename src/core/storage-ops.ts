@@ -1,15 +1,18 @@
+import { cleanFormUrl } from "./form-key";
+import {
+  hasOnlyOwnEnumerableProperties, hasOwnKey, hasOwnOptionalString, hasOwnString,
+  hasUniqueDetectedFieldIds, isDenseArrayOf, isDetectedField, isFieldValue, isStringArray, isStringRecord,
+} from "./validation";
 import { storageGet, storageSet } from "./browser-api";
-import { isChoiceWithOtherValue, isValidDateValue, isValidTimeValue, looksLikePlaceholderOption, normalizeFieldValueForField } from "./field-value-normalization";
+import { isEmailConsentField, normalizeFieldValueForField } from "./field-value-normalization";
 import { normalizeProfileCandidate, profileKeyCandidates } from "./normalization";
 import { DEFAULT_EXPORT_SELECTION, DEFAULT_SETTINGS } from "./types";
 import type {
   AppSettings,
-  DetectedField,
   ExportSelection,
   FieldValue,
   FormHistoryEntry,
   FormPreset,
-  GridValue,
   ImportedAppData,
   Profile,
   ProfileInputType,
@@ -34,76 +37,12 @@ const MAX_HISTORY_ENTRIES = 25;
 
 const LEGACY_NO_MAPPING_SENTINEL = "__no_mapping__";
 
-function isStringRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function hasOnlyAllowedOwnKeys(value: Record<string, unknown>, allowedKeys: ReadonlySet<string>): boolean {
   return Object.keys(value).every((key) => allowedKeys.has(key));
 }
 
-function hasOwnKey(value: Record<string, unknown>, key: string): boolean {
-  return Object.hasOwn(value, key);
-}
-
-function hasOnlyOwnEnumerableProperties(value: Record<string, unknown>): boolean {
-  for (const key in value) {
-    if (!hasOwnKey(value, key)) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-function isDenseArrayOf(value: unknown, isItem: (item: unknown) => boolean): value is unknown[] {
-  if (!Array.isArray(value)) {
-    return false;
-  }
-
-  for (let index = 0; index < value.length; index += 1) {
-    if (!Object.hasOwn(value, index) || !isItem(value[index])) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return isDenseArrayOf(value, (item) => typeof item === "string");
-}
-
-function hasUniqueStrings(value: string[]): boolean {
-  return new Set(value).size === value.length;
-}
-
-function hasUniqueDetectedFieldIds(fields: unknown[]): boolean {
-  const fieldIds = fields
-    .filter(isStringRecord)
-    .map((field) => field.id)
-    .filter((fieldId): fieldId is string => typeof fieldId === "string");
-  return hasUniqueStrings(fieldIds) && fieldIds.length === fields.length;
-}
-
-function hasOwnString(value: Record<string, unknown>, key: string): boolean {
-  return hasOwnKey(value, key) && typeof value[key] === "string";
-}
-
 function hasOwnFiniteNumber(value: Record<string, unknown>, key: string): boolean {
   return hasOwnKey(value, key) && isFiniteNumber(value[key]);
-}
-
-function optionalOwnString(value: Record<string, unknown>, key: string): boolean {
-  return !(key in value) || (hasOwnKey(value, key) && (value[key] === undefined || typeof value[key] === "string"));
-}
-
-function optionalOwnStringArray(value: Record<string, unknown>, key: string): boolean {
-  const fieldValue = value[key];
-  return (
-    !(key in value) ||
-    (hasOwnKey(value, key) && (fieldValue === undefined || isStringArray(fieldValue)))
-  );
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -155,101 +94,6 @@ function isInputTypeCompatibleWithProfileValue(
 
 function getInputTypeSpecificity(inputType: ProfileInputType): number {
   return inputType === "text" ? 0 : 1;
-}
-
-function isPrimitiveFieldValue(value: unknown): boolean {
-  if (value === null || typeof value === "string" || typeof value === "boolean") {
-    return true;
-  }
-
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-function isDetectedField(value: unknown): boolean {
-  if (!isStringRecord(value)) {
-    return false;
-  }
-
-  const type = value.type;
-  const allowedTypes = new Set(["text", "textarea", "radio", "checkbox", "dropdown", "scale", "date", "time", "grid"]);
-  const optionBackedTypes = new Set(["radio", "checkbox", "dropdown", "scale", "grid"]);
-  const otherOptionTypes = new Set(["radio", "checkbox"]);
-  const gridRows = value.gridRows;
-  const gridRowIds = value.gridRowIds;
-  const optionsValid = optionBackedTypes.has(type as string)
-    ? hasOwnKey(value, "options") &&
-      isStringArray(value.options)
-    : optionalOwnStringArray(value, "options");
-  const textSubtypeValid =
-    type === "text"
-      ? !("textSubtype" in value) ||
-        (hasOwnKey(value, "textSubtype") &&
-          (value.textSubtype === undefined ||
-            value.textSubtype === "text" ||
-            value.textSubtype === "email" ||
-            value.textSubtype === "number" ||
-            value.textSubtype === "tel" ||
-            value.textSubtype === "url"))
-      : !("textSubtype" in value) || (hasOwnKey(value, "textSubtype") && value.textSubtype === undefined);
-  const otherOptionValid =
-    otherOptionTypes.has(type as string)
-      ? optionalOwnString(value, "otherOption") &&
-        (typeof value.otherOption !== "string" || (isStringArray(value.options) && value.options.includes(value.otherOption)))
-      : !("otherOption" in value) || (hasOwnKey(value, "otherOption") && value.otherOption === undefined);
-  const gridMetadataValid =
-    type === "grid"
-      ? hasOwnKey(value, "gridRows") &&
-        isStringArray(gridRows) &&
-        (!("gridRowIds" in value) ||
-          (hasOwnKey(value, "gridRowIds") &&
-            (gridRowIds === undefined ||
-              (isStringArray(gridRowIds) &&
-                gridRowIds.length === gridRows.length &&
-                hasUniqueStrings(gridRowIds))))) &&
-        hasOwnKey(value, "gridMode") &&
-        (value.gridMode === "radio" || value.gridMode === "checkbox")
-      : !("gridRows" in value) && !("gridRowIds" in value) && !("gridMode" in value);
-  const scaleMetadataValid =
-    type === "scale"
-      ? optionalOwnString(value, "scaleLowLabel") && optionalOwnString(value, "scaleHighLabel")
-      : !("scaleLowLabel" in value) && !("scaleHighLabel" in value);
-
-  return (
-    hasOwnString(value, "id") &&
-    hasOwnString(value, "label") &&
-    hasOwnString(value, "normalizedLabel") &&
-    hasOwnKey(value, "required") &&
-    typeof value.required === "boolean" &&
-    hasOwnKey(value, "type") &&
-    typeof type === "string" &&
-    allowedTypes.has(type) &&
-    textSubtypeValid &&
-    optionsValid &&
-    otherOptionValid &&
-    gridMetadataValid &&
-    scaleMetadataValid &&
-    optionalOwnString(value, "sectionKey") &&
-    optionalOwnString(value, "sectionTitle") &&
-    optionalOwnString(value, "helpText")
-  );
-}
-
-export function isFieldValue(value: unknown): boolean {
-  return (
-    isPrimitiveFieldValue(value) ||
-    isStringArray(value) ||
-    isChoiceWithOtherValue(value) ||
-    (isStringRecord(value) &&
-      Object.hasOwn(value, "kind") &&
-      value.kind === "grid" &&
-      Object.hasOwn(value, "rows") &&
-      isStringRecord(value.rows) &&
-      hasOnlyOwnEnumerableProperties(value.rows) &&
-      Object.values(value.rows).every(
-        (rowValue) =>
-          typeof rowValue === "string" || isStringArray(rowValue),
-      ))
-  );
 }
 
 function isAppSettings(value: unknown): value is AppSettings {
@@ -484,8 +328,8 @@ function isFormPreset(value: unknown): value is FormPreset {
     isDenseArrayOf(value.fields, isDetectedField) &&
     hasUniqueDetectedFieldIds(value.fields) &&
     Object.values(value.values).every(isFieldValue) &&
-    optionalOwnString(value, "formTitle") &&
-    optionalOwnString(value, "formUrl") &&
+    hasOwnOptionalString(value, "formTitle") &&
+    hasOwnOptionalString(value, "formUrl") &&
     (!("mappings" in value) ||
       (hasOwnKey(value, "mappings") &&
         isStringRecord(value.mappings) &&
@@ -506,7 +350,7 @@ function isFormHistoryEntry(value: unknown): value is FormHistoryEntry {
     hasOwnString(value, "id") &&
     hasOwnString(value, "formKey") &&
     hasOwnString(value, "formTitle") &&
-    optionalOwnString(value, "formUrl") &&
+    hasOwnOptionalString(value, "formUrl") &&
     hasOwnKey(value, "lastUsedProfileId") &&
     (value.lastUsedProfileId === null || typeof value.lastUsedProfileId === "string") &&
     (!("lastUsedProfileName" in value) ||
@@ -563,6 +407,7 @@ export function validateImportedAppData(payload: unknown): payload is ImportedAp
 
 function normalizePreset(preset: FormPreset): FormPreset {
   const {
+    formUrl,
     mappings: rawMappings,
     unmappedFieldIds: rawUnmappedFieldIds,
     excludedFieldIds: rawExcludedFieldIds,
@@ -571,16 +416,17 @@ function normalizePreset(preset: FormPreset): FormPreset {
     values: rawValues,
     ...rest
   } = preset;
-  const activeFieldIds = rest.fields.length > 0 ? new Set(rest.fields.map((field) => field.id)) : null;
-  const activeFieldsById = activeFieldIds ? new Map(rest.fields.map((field) => [field.id, field])) : null;
+  const cleanUrl = formUrl && cleanFormUrl(formUrl);
+  const fields = rest.fields.filter((field) => !isEmailConsentField(field));
+  const activeFieldsById = rest.fields.length > 0 ? new Map(fields.map((field) => [field.id, field])) : null;
   const mappings = rawMappings ? { ...rawMappings } : undefined;
-  const values = activeFieldIds
+  const values = activeFieldsById
     ? Object.fromEntries(
         Object.entries(rawValues)
-          .filter(([fieldId]) => activeFieldIds.has(fieldId))
+          .filter(([fieldId]) => activeFieldsById.has(fieldId))
           .map(([fieldId, value]) => {
-            const field = activeFieldsById?.get(fieldId);
-            const normalizedValue = field ? normalizePresetValueForField(field, value) : value;
+            const field = activeFieldsById.get(fieldId);
+            const normalizedValue = field ? normalizeFieldValueForField(field, value) : value;
             return normalizedValue === undefined ? null : ([fieldId, normalizedValue] as const);
           })
           .filter((entry): entry is readonly [string, FieldValue] => Boolean(entry)),
@@ -600,21 +446,21 @@ function normalizePreset(preset: FormPreset): FormPreset {
   const normalizedUnmappedFieldIds = Array.from(unmappedFieldIds);
   const normalizedMappings =
     mappings
-      ? Object.fromEntries(Object.entries(mappings).filter(([fieldId]) => !activeFieldIds || activeFieldIds.has(fieldId)))
+      ? Object.fromEntries(Object.entries(mappings).filter(([fieldId]) => !activeFieldsById || activeFieldsById.has(fieldId)))
       : undefined;
   const mappedFieldIds = new Set(Object.keys(normalizedMappings ?? {}));
-  const normalizedUnmappedFieldIdsInSchema = activeFieldIds
-    ? normalizedUnmappedFieldIds.filter((fieldId) => activeFieldIds.has(fieldId) && !mappedFieldIds.has(fieldId))
+  const normalizedUnmappedFieldIdsInSchema = activeFieldsById
+    ? normalizedUnmappedFieldIds.filter((fieldId) => activeFieldsById.has(fieldId) && !mappedFieldIds.has(fieldId))
     : normalizedUnmappedFieldIds.filter((fieldId) => !mappedFieldIds.has(fieldId));
-  const normalizedExcludedFieldIds = activeFieldIds
-    ? rawExcludedFieldIds?.filter((fieldId) => activeFieldIds.has(fieldId))
+  const normalizedExcludedFieldIds = activeFieldsById
+    ? rawExcludedFieldIds?.filter((fieldId) => activeFieldsById.has(fieldId))
     : rawExcludedFieldIds;
   const normalizedSections = rawSections
     ? Array.from(
         rawSections
           .map((section) => ({
             ...section,
-            fieldIds: activeFieldIds ? section.fieldIds.filter((fieldId) => activeFieldIds.has(fieldId)) : section.fieldIds,
+            fieldIds: activeFieldsById ? section.fieldIds.filter((fieldId) => activeFieldsById.has(fieldId)) : section.fieldIds,
           }))
           .filter((section) => section.fieldIds.length > 0)
           .reduce<Map<string, (typeof rawSections)[number]>>((map, section) => {
@@ -630,6 +476,8 @@ function normalizePreset(preset: FormPreset): FormPreset {
 
   return {
     ...rest,
+    fields,
+    ...(cleanUrl ? { formUrl: cleanUrl } : {}),
     values,
     ...(normalizedMappings && Object.keys(normalizedMappings).length ? { mappings: normalizedMappings } : {}),
     ...(normalizedUnmappedFieldIdsInSchema.length ? { unmappedFieldIds: normalizedUnmappedFieldIdsInSchema } : {}),
@@ -641,14 +489,12 @@ function normalizePreset(preset: FormPreset): FormPreset {
   };
 }
 
-function normalizePresetValueForField(field: DetectedField, value: FieldValue): FieldValue | undefined {
-  return normalizeFieldValueForField(field, value);
+function normalizePresetCollection(presets: FormPreset[]): FormPreset[] {
+  return dedupePresets(presets.filter(isFormPreset).map(normalizePreset));
 }
 
-function normalizePresetCollection(presets: FormPreset[]): FormPreset[] {
+function dedupePresets(presets: FormPreset[]): FormPreset[] {
   const normalizedPresets = presets
-    .filter(isFormPreset)
-    .map(normalizePreset)
     .map((preset, index) => ({ preset, index }))
     .sort(
       (left, right) =>
@@ -687,29 +533,20 @@ function normalizeProfileCollection(profiles: Profile[]): Profile[] {
 
 function normalizeHistoryEntry(
   entry: FormHistoryEntry,
-  profiles: Profile[],
+  profiles: ReadonlyMap<string, Profile>,
 ): FormHistoryEntry {
-  if (!entry.lastUsedProfileId) {
-    return {
-      ...entry,
-      lastUsedProfileId: null,
-      lastUsedProfileName: null,
-    };
-  }
-
-  const profile = profiles.find((candidate) => candidate.id === entry.lastUsedProfileId);
-  if (!profile) {
-    return {
-      ...entry,
-      lastUsedProfileId: null,
-      lastUsedProfileName: null,
-    };
-  }
-
+  const profile = entry.lastUsedProfileId ? profiles.get(entry.lastUsedProfileId) : undefined;
+  const formUrl = entry.formUrl && cleanFormUrl(entry.formUrl);
   return {
-    ...entry,
-    lastUsedProfileId: profile.id,
-    lastUsedProfileName: profile.name,
+    id: entry.id,
+    formKey: entry.formKey,
+    formTitle: entry.formTitle,
+    ...(formUrl ? { formUrl } : {}),
+    lastUsedProfileId: profile?.id ?? null,
+    lastUsedProfileName: profile?.name ?? null,
+    lastFilledAt: entry.lastFilledAt,
+    filledFieldCount: entry.filledFieldCount,
+    skippedFieldCount: entry.skippedFieldCount,
   };
 }
 
@@ -719,20 +556,27 @@ function normalizeHistoryEntries(
 ): FormHistoryEntry[] {
   const latestByFormKey = new Map<string, FormHistoryEntry>();
 
-  for (const entry of history.filter(isFormHistoryEntry).map((item) => normalizeHistoryEntry(item, profiles))) {
+  for (const entry of history.filter(isFormHistoryEntry)) {
     const previous = latestByFormKey.get(entry.formKey);
     if (!previous || entry.lastFilledAt >= previous.lastFilledAt) {
       latestByFormKey.set(entry.formKey, entry);
     }
   }
 
+  const byId = new Map(profiles.map((profile) => [profile.id, profile]));
   return Array.from(latestByFormKey.values())
     .sort((left, right) => right.lastFilledAt - left.lastFilledAt)
-    .slice(0, MAX_HISTORY_ENTRIES);
+    .slice(0, MAX_HISTORY_ENTRIES)
+    .map((entry) => normalizeHistoryEntry(entry, byId));
 }
 
 function normalizeSettings(settings: AppSettings | undefined, profiles: Profile[]): AppSettings {
-  const nextSettings: AppSettings = { ...DEFAULT_SETTINGS, ...(settings ?? {}) };
+  const nextSettings: AppSettings = {
+    defaultProfileId: settings?.defaultProfileId ?? null,
+    autoLoadMatchingProfile: settings?.autoLoadMatchingProfile ?? DEFAULT_SETTINGS.autoLoadMatchingProfile,
+    confirmBeforeFill: settings?.confirmBeforeFill ?? DEFAULT_SETTINGS.confirmBeforeFill,
+    showBackupSection: settings?.showBackupSection ?? DEFAULT_SETTINGS.showBackupSection,
+  };
   if (nextSettings.defaultProfileId && !profiles.some((profile) => profile.id === nextSettings.defaultProfileId)) {
     nextSettings.defaultProfileId = null;
   }
@@ -750,32 +594,34 @@ export async function readPresetsDirect(): Promise<FormPreset[]> {
   return Array.isArray(result.presets) ? normalizePresetCollection(result.presets) : [];
 }
 
+function normalizeOverview(result: StorageShape) {
+  const profiles = Array.isArray(result.profiles) ? normalizeProfileCollection(result.profiles) : [];
+  return {
+    profiles,
+    history: Array.isArray(result.history) ? normalizeHistoryEntries(result.history, profiles) : [],
+    settings: normalizeSettings(isAppSettings(result.settings) ? result.settings : undefined, profiles),
+  };
+}
+
+export async function readOverviewDirect() {
+  return normalizeOverview(await storageGet<StorageShape>([STORAGE_KEYS.profiles, STORAGE_KEYS.settings, STORAGE_KEYS.history]));
+}
+
 export async function readHistoryDirect(): Promise<FormHistoryEntry[]> {
-  const [profiles, result] = await Promise.all([
-    readProfilesDirect(),
-    storageGet<StorageShape>([STORAGE_KEYS.history]),
-  ]);
-  return Array.isArray(result.history)
-    ? normalizeHistoryEntries(result.history, profiles)
-    : [];
+  const result = await storageGet<StorageShape>([STORAGE_KEYS.profiles, STORAGE_KEYS.history]);
+  return normalizeOverview(result).history;
 }
 
 export async function readSettingsDirect(): Promise<AppSettings> {
-  const [profiles, result] = await Promise.all([
-    readProfilesDirect(),
-    storageGet<StorageShape>([STORAGE_KEYS.settings]),
-  ]);
-  return normalizeSettings(isAppSettings(result.settings) ? result.settings : undefined, profiles);
+  const result = await storageGet<StorageShape>([STORAGE_KEYS.profiles, STORAGE_KEYS.settings]);
+  return normalizeOverview(result).settings;
 }
 
 export async function readAllDirect(): Promise<Required<StorageShape>> {
   const result = await storageGet<StorageShape>(Object.values(STORAGE_KEYS));
-  const profiles = Array.isArray(result.profiles) ? normalizeProfileCollection(result.profiles) : [];
   return {
-    profiles,
+    ...normalizeOverview(result),
     presets: Array.isArray(result.presets) ? normalizePresetCollection(result.presets) : [],
-    history: Array.isArray(result.history) ? normalizeHistoryEntries(result.history, profiles) : [],
-    settings: normalizeSettings(isAppSettings(result.settings) ? result.settings : undefined, profiles),
   };
 }
 
@@ -785,19 +631,20 @@ export async function writeAllDirect(data: Required<StorageShape>): Promise<void
 
 export async function saveProfileDirect(profile: Profile): Promise<void> {
   const profiles = await readProfilesDirect();
+  const normalized = normalizeProfile(profile);
   const existingIndex = profiles.findIndex((item) => item.id === profile.id);
 
   if (existingIndex >= 0) {
-    profiles[existingIndex] = profile;
+    profiles[existingIndex] = normalized;
   } else {
-    profiles.push(profile);
+    profiles.push(normalized);
   }
 
-  await storageSet({ [STORAGE_KEYS.profiles]: normalizeProfileCollection(profiles) });
+  await storageSet({ [STORAGE_KEYS.profiles]: profiles });
 }
 
 export async function deleteProfileDirect(profileId: string): Promise<void> {
-  const [profiles, settings, history] = await Promise.all([readProfilesDirect(), readSettingsDirect(), readHistoryDirect()]);
+  const { profiles, settings, history } = await readOverviewDirect();
   const nextState: StorageShape = {
     [STORAGE_KEYS.profiles]: profiles.filter((item) => item.id !== profileId),
   };
@@ -842,7 +689,7 @@ export async function savePresetDirect(preset: FormPreset): Promise<void> {
     presets.push(normalizedPreset);
   }
 
-  await storageSet({ [STORAGE_KEYS.presets]: normalizePresetCollection(presets) });
+  await storageSet({ [STORAGE_KEYS.presets]: dedupePresets(presets) });
 }
 
 export async function deletePresetDirect(presetId: string): Promise<void> {
@@ -860,13 +707,11 @@ export async function saveSettingsDirect(settings: AppSettings): Promise<void> {
 }
 
 export async function saveHistoryEntryDirect(entry: FormHistoryEntry): Promise<void> {
-  const profiles = await readProfilesDirect();
-  const normalizedEntry = normalizeHistoryEntry(entry, profiles);
-  const history = await readHistoryDirect();
-  const filtered = history.filter((item) => item.formKey !== normalizedEntry.formKey);
-  filtered.unshift(normalizedEntry);
+  const result = await storageGet<StorageShape>([STORAGE_KEYS.profiles, STORAGE_KEYS.history]);
+  const profiles = Array.isArray(result.profiles) ? normalizeProfileCollection(result.profiles) : [];
+  const history = Array.isArray(result.history) ? result.history : [];
   await storageSet({
-    [STORAGE_KEYS.history]: normalizeHistoryEntries(filtered, profiles),
+    [STORAGE_KEYS.history]: normalizeHistoryEntries([...history, entry], profiles),
   });
 }
 
@@ -895,7 +740,7 @@ export async function importAppDataDirect(payload: ImportedAppData): Promise<voi
   const currentState = await readAllDirect();
   const nextProfiles = Array.isArray(payload.profiles) ? normalizeProfileCollection(payload.profiles) : currentState.profiles;
   const nextPresets = Array.isArray(payload.presets) ? normalizePresetCollection(payload.presets) : currentState.presets;
-  const nextHistory = Array.isArray(payload.history) ? normalizeHistoryEntries(payload.history, nextProfiles) : currentState.history;
+  const nextHistory = normalizeHistoryEntries(Array.isArray(payload.history) ? payload.history : currentState.history, nextProfiles);
   await writeAllDirect({
     profiles: nextProfiles,
     presets: nextPresets,

@@ -5,7 +5,7 @@ import {
   deletePreset,
   deleteProfile,
   exportAppData,
-  getFormHistory,
+  getAppData,
   getPresets,
   getProfiles,
   getSettings,
@@ -825,16 +825,6 @@ function parseValue(
   return raw;
 }
 
-function updateProfileCardMeta(card: HTMLElement, profile: Profile): void {
-  const meta = card.querySelector<HTMLParagraphElement>(".profile-meta");
-  if (!meta) {
-    return;
-  }
-
-  const aliasCount = Object.values(profile.aliases ?? {}).reduce((total, items) => total + items.length, 0);
-  meta.textContent = `${Object.keys(profile.values).length} saved value${Object.keys(profile.values).length === 1 ? "" : "s"}${aliasCount > 0 ? ` | ${aliasCount} alias${aliasCount === 1 ? "" : "es"}` : ""}`;
-}
-
 function createProfileCard(profile: Profile): HTMLElement {
   const card = document.createElement("article");
   card.className = "card";
@@ -866,8 +856,8 @@ function createProfileCard(profile: Profile): HTMLElement {
     addValueRow(
       key,
       value,
-      profile.aliases?.[key] ?? [],
-      inferProfileInputType(value, profile.inputTypes?.[key]),
+      profile.aliases && Object.hasOwn(profile.aliases, key) ? profile.aliases[key] : [],
+      inferProfileInputType(value, profile.inputTypes && Object.hasOwn(profile.inputTypes, key) ? profile.inputTypes[key] : undefined),
     );
   }
 
@@ -1015,6 +1005,16 @@ function createPresetCard(preset: FormPreset): HTMLElement {
   return card;
 }
 
+async function findSavedProfile(profile: Profile): Promise<Profile> {
+  const profiles = await getProfiles();
+  const exact = profiles.find((item) => item.id === profile.id);
+  if (exact) return exact;
+
+  // Some storage providers may rewrite ids. Never identify a profile by name alone.
+  const candidates = profiles.filter((item) => item.createdAt === profile.createdAt);
+  return candidates.length === 1 ? candidates[0] : profile;
+}
+
 async function persistProfile(card: HTMLElement, profile: Profile): Promise<void> {
   const validationError = validateProfileCard(card);
   if (validationError) {
@@ -1023,9 +1023,9 @@ async function persistProfile(card: HTMLElement, profile: Profile): Promise<void
 
   const nameInput = card.querySelector<HTMLInputElement>('[data-role="profile-name"]')!;
   const rows = Array.from(card.querySelectorAll<HTMLElement>(".value-row"));
-  const values: Profile["values"] = {};
-  const inputTypes: NonNullable<Profile["inputTypes"]> = {};
-  const aliases: NonNullable<Profile["aliases"]> = {};
+  const values: Profile["values"] = Object.create(null);
+  const inputTypes: NonNullable<Profile["inputTypes"]> = Object.create(null);
+  const aliases: NonNullable<Profile["aliases"]> = Object.create(null);
 
   for (const row of rows) {
     const key = row
@@ -1076,10 +1076,7 @@ async function persistProfile(card: HTMLElement, profile: Profile): Promise<void
   };
 
   await saveProfile(next);
-  const savedProfile =
-    (await getProfiles()).find(
-      (item) => item.id === profile.id || item.id === next.id || item.name === next.name,
-    ) ?? next;
+  const savedProfile = await findSavedProfile(next);
   const profileIndex = state.profiles.findIndex(
     (item) => item.id === profile.id || item.id === savedProfile.id,
   );
@@ -1192,7 +1189,7 @@ function renderPrivacySummary(): void {
 }
 
 async function refresh(): Promise<void> {
-  const [profiles, presets, history, settings] = await Promise.all([getProfiles(), getPresets(), getFormHistory(), getSettings()]);
+  const { profiles, presets, history, settings } = await getAppData();
   state.profiles = profiles;
   state.presets = presets;
   state.history = history;
@@ -1215,10 +1212,9 @@ function syncBackupSectionVisibility(): void {
 
 function confirmAction(message: string): boolean {
   try {
-    const result = window.confirm(message);
-    return typeof result === "boolean" ? result : true;
+    return window.confirm(message) === true;
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -1254,23 +1250,17 @@ async function runTopLevelAction(task: () => Promise<void>, fallbackMessage: str
   }
 }
 
-async function persistSettings(): Promise<void> {
-  const settings = readSettingsControls();
-  await saveSettings(settings);
-  const savedSettings = await getSettings();
-  state.settings = savedSettings;
-  restoreSettingsControls(savedSettings);
-}
-
 async function persistSettingsFromControls(): Promise<void> {
   const requestId = ++latestSettingsRequestId;
+  const settings = readSettingsControls();
   settingsSaveQueue = settingsSaveQueue
     .catch(() => undefined)
     .then(async () => {
       try {
-        await persistSettings();
-        if (requestId !== latestSettingsRequestId) {
-          return;
+        await saveSettings(settings);
+        const saved = await getSettings();
+        if (requestId === latestSettingsRequestId) {
+          restoreSettingsControls(saved);
         }
       } catch (error) {
         if (requestId !== latestSettingsRequestId) {
@@ -1279,6 +1269,7 @@ async function persistSettingsFromControls(): Promise<void> {
 
         try {
           const storedSettings = await getSettings();
+          if (requestId !== latestSettingsRequestId) return;
           restoreSettingsControls(storedSettings);
         } catch {
           // If re-reading settings also fails, keep current controls and still show the original save error.
@@ -1311,13 +1302,7 @@ addProfileButton.addEventListener("click", () => {
   void runTopLevelAction(async () => {
     const profile = createEmptyProfile();
     await saveProfile(profile);
-    const savedProfile =
-      (await getProfiles()).find(
-        (item) =>
-          item.id === profile.id ||
-          item.createdAt === profile.createdAt ||
-          item.name === profile.name,
-      ) ?? profile;
+    const savedProfile = await findSavedProfile(profile);
     const existingIndex = state.profiles.findIndex(
       (item) => item.id === profile.id || item.id === savedProfile.id,
     );
@@ -1353,15 +1338,25 @@ importButton.addEventListener("click", () => {
 
     try {
       payload = JSON.parse(backupPayload.value);
-    } catch (error) {
-      throw new Error(error instanceof Error ? error.message : "Invalid import payload.");
+    } catch {
+      throw new Error("Invalid backup JSON. Paste a complete Fillo backup.");
     }
 
     if (!isImportedData(payload)) {
       throw new Error("Import payload must be a valid version 1 backup with well-formed profiles, presets, settings, and history.");
     }
 
-    await importAppData(payload, readImportSelectionControls());
+    const selection = readImportSelectionControls();
+    const sections = (Object.keys(selection) as (keyof ExportSelection)[])
+      .filter((key) => selection[key] && payload[key] !== undefined);
+    if (!sections.length) {
+      throw new Error("Select at least one section present in the backup.");
+    }
+    if (!confirmAction(`Replace saved ${sections.join(", ")} with the backup? Unsaved edits will be lost.`)) {
+      return;
+    }
+    await importAppData(payload, selection);
+    backupPayload.value = "";
     await refresh();
     setStatus("Imported local data.");
   }, "Invalid import payload.");
@@ -1385,7 +1380,9 @@ clearHistoryButton?.addEventListener("click", () => {
       return;
     }
     await clearHistory();
-    await refresh();
+    state.history = [];
+    renderHistory();
+    renderPrivacySummary();
     setStatus("Cleared form history.");
   }, "Unable to clear form history.");
 });

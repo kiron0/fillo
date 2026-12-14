@@ -146,12 +146,6 @@ export interface ActiveFormContext {
   url: string;
   formKey: string;
   fields: DetectedField[];
-  debug?: {
-    titleSource: string;
-    documentTitle?: string;
-    metaTitle?: string;
-    structuredTitle?: string;
-  };
 }
 
 export interface ActiveFormLookup {

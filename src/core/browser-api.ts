@@ -2,6 +2,7 @@ type BrowserRuntimeApi = {
   lastError?: { message?: unknown };
   sendMessage?: (message: unknown) => Promise<unknown>;
   openOptionsPage?: () => Promise<void>;
+  getURL?: (path: string) => string;
   getManifest?: () => chrome.runtime.Manifest;
   onMessage?: {
     addListener: (listener: (...args: any[]) => unknown) => void;
@@ -9,6 +10,7 @@ type BrowserRuntimeApi = {
 };
 
 type BrowserStorageApi = {
+  setAccessLevel?: (options: { accessLevel: "TRUSTED_CONTEXTS" }) => Promise<void>;
   get?: (keys: string[]) => Promise<Record<string, unknown> | unknown>;
   set?: (value: Record<string, unknown>) => Promise<void>;
   remove?: (keys: string[]) => Promise<void>;
@@ -55,10 +57,6 @@ function getExtensionApisInPriorityOrder(): ExtensionApi[] {
   }
 
   return apis;
-}
-
-function getExtensionApi(): ExtensionApi | null {
-  return getExtensionApisInPriorityOrder()[0] ?? null;
 }
 
 function getExtensionApiWithCapability(
@@ -112,6 +110,17 @@ export function addRuntimeMessageListener<TMessage>(
   runtime.onMessage.addListener(listener as (...args: any[]) => unknown);
 }
 
+export async function restrictLocalStorage(): Promise<void> {
+  const extension = getExtensionApiWithCapability((api) => typeof api.storage?.local?.setAccessLevel === "function");
+  await extension?.api.storage?.local?.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" });
+}
+
+export function isExtensionPage(sender: chrome.runtime.MessageSender): boolean {
+  const runtime = getExtensionApiWithCapability((api) => typeof api.runtime?.getURL === "function")?.api.runtime;
+  if (!runtime?.getURL) return false;
+  return sender.url === runtime.getURL("popup.html") || sender.url === runtime.getURL("options.html");
+}
+
 export function storageGet<T extends Record<string, unknown>>(keys: string[]): Promise<T> {
   const extensionApi = getExtensionApiWithCapability((api) => typeof api.storage?.local?.get === "function");
   const storageApi = extensionApi?.api.storage?.local;
@@ -135,13 +144,7 @@ export function storageGet<T extends Record<string, unknown>>(keys: string[]): P
 
   return new Promise((resolve, reject) => {
     try {
-      const get = extensionApi.api.storage?.local?.get;
-      if (typeof get !== "function") {
-        reject(new Error("chrome.storage.local is not available"));
-        return;
-      }
-
-      get(keys, (result) => {
+      extensionApi.api.storage.local.get(keys, (result) => {
         const error = getLastErrorMessage(extensionApi);
         if (error) {
           reject(new Error(error));
@@ -175,13 +178,7 @@ export function storageSet(value: Record<string, unknown>): Promise<void> {
 
   return new Promise((resolve, reject) => {
     try {
-      const set = extensionApi.api.storage?.local?.set;
-      if (typeof set !== "function") {
-        reject(new Error("chrome.storage.local is not available"));
-        return;
-      }
-
-      set(value, () => {
+      extensionApi.api.storage.local.set(value, () => {
         const error = getLastErrorMessage(extensionApi);
         if (error) {
           reject(new Error(error));
@@ -215,13 +212,7 @@ export function storageRemove(keys: string[]): Promise<void> {
 
   return new Promise((resolve, reject) => {
     try {
-      const remove = extensionApi.api.storage?.local?.remove;
-      if (typeof remove !== "function") {
-        reject(new Error("chrome.storage.local is not available"));
-        return;
-      }
-
-      remove(keys, () => {
+      extensionApi.api.storage.local.remove(keys, () => {
         const error = getLastErrorMessage(extensionApi);
         if (error) {
           reject(new Error(error));
@@ -258,13 +249,7 @@ export function runtimeSendMessage<T>(message: unknown): Promise<T> {
 
   return new Promise((resolve, reject) => {
     try {
-      const sendMessage = extensionApi.api.runtime?.sendMessage;
-      if (typeof sendMessage !== "function") {
-        reject(new Error("chrome.runtime is not available"));
-        return;
-      }
-
-      sendMessage(message, (response) => {
+      extensionApi.api.runtime.sendMessage(message, (response) => {
         const error = getLastErrorMessage(extensionApi);
         if (error) {
           reject(new Error(error));
@@ -298,13 +283,7 @@ export function runtimeOpenOptionsPage(): Promise<void> {
 
   return new Promise((resolve, reject) => {
     try {
-      const openOptionsPage = extensionApi.api.runtime?.openOptionsPage;
-      if (typeof openOptionsPage !== "function") {
-        reject(new Error("chrome.runtime is not available"));
-        return;
-      }
-
-      openOptionsPage(() => {
+      extensionApi.api.runtime.openOptionsPage(() => {
         const error = getLastErrorMessage(extensionApi);
         if (error) {
           reject(new Error(error));
@@ -359,13 +338,7 @@ export function tabsQuery(queryInfo: chrome.tabs.QueryInfo): Promise<chrome.tabs
 
   return new Promise((resolve, reject) => {
     try {
-      const query = extensionApi.api.tabs?.query;
-      if (typeof query !== "function") {
-        reject(new Error("chrome.tabs.query is not available"));
-        return;
-      }
-
-      query(queryInfo, (tabs) => {
+      extensionApi.api.tabs.query(queryInfo, (tabs) => {
         const error = getLastErrorMessage(extensionApi);
         if (error) {
           reject(new Error(error));
@@ -402,13 +375,7 @@ export function tabsSendMessage<T>(tabId: number, message: unknown): Promise<T> 
 
   return new Promise((resolve, reject) => {
     try {
-      const sendMessage = extensionApi.api.tabs?.sendMessage;
-      if (typeof sendMessage !== "function") {
-        reject(new Error("chrome.tabs.sendMessage is not available"));
-        return;
-      }
-
-      sendMessage(tabId, message, (response) => {
+      extensionApi.api.tabs.sendMessage(tabId, message, (response) => {
         const error = getLastErrorMessage(extensionApi);
         if (error) {
           reject(new Error(error));
@@ -445,13 +412,7 @@ export function scriptingExecuteScript(options: chrome.scripting.ScriptInjection
 
   return new Promise((resolve, reject) => {
     try {
-      const executeScript = extensionApi.api.scripting?.executeScript;
-      if (typeof executeScript !== "function") {
-        reject(new Error("chrome.scripting.executeScript is not available"));
-        return;
-      }
-
-      executeScript(options, () => {
+      extensionApi.api.scripting.executeScript(options, () => {
         const error = getLastErrorMessage(extensionApi);
         if (error) {
           reject(new Error(error));

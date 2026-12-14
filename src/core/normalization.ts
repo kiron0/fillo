@@ -51,6 +51,6 @@ export function optionEquals(left: string, right: string): boolean {
 
 export function profileKeyCandidates(key: string): string[] {
   const label = normalizeProfileCandidate(key);
-  const aliases = PROFILE_KEY_ALIASES_BY_SIGNATURE[label] ?? [];
+  const aliases = Object.hasOwn(PROFILE_KEY_ALIASES_BY_SIGNATURE, label) ? PROFILE_KEY_ALIASES_BY_SIGNATURE[label] : [];
   return Array.from(new Set([key, label, ...aliases].map(normalizeProfileCandidate).filter(Boolean)));
 }

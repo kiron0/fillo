@@ -100,6 +100,13 @@ export function looksLikePlaceholderOption(label: string): boolean {
   );
 }
 
+// The account shown in this option belongs to the current Google session.
+// Do not carry the address or a previous consent decision into saved forms.
+export function isEmailConsentField(field: DetectedField): boolean {
+  return field.type === "checkbox" && field.options?.length === 1 &&
+    /\brecord\b.*included with my response/i.test(field.options[0]);
+}
+
 export function getSelectableOptions(field: DetectedField): string[] {
   return (field.options ?? []).filter((option) => !looksLikePlaceholderOption(option));
 }

@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "auto-filler",
+      "name": "fillo",
       "devDependencies": {
         "@types/chrome": "^0.1.40",
         "@types/node": "^25.5.2",

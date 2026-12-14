@@ -6833,4 +6833,32 @@ describe("popup", () => {
     });
   });
 
+
+  it("uses one overview read and dispatches the reviewed fill only once on double click", async () => {
+    const mock = createStorageMock({
+      __activeForm: {
+        formKey: "demo", title: "Demo", url: "https://docs.google.com/forms/d/e/demo/viewform",
+        fields: [{ id: "name", label: "Name", normalizedLabel: "name", type: "text", required: false }],
+      },
+      settings: { defaultProfileId: null, autoLoadMatchingProfile: false, confirmBeforeFill: false, showBackupSection: false },
+    });
+    vi.stubGlobal("chrome", mock.chrome);
+    const get = vi.spyOn(mock.chrome.storage.local, "get");
+    const send = vi.spyOn(mock.chrome.runtime, "sendMessage");
+    await loadPopupModule();
+    expect(get).toHaveBeenCalledTimes(2);
+    const input = document.querySelector<HTMLInputElement>("#fields input")!;
+    const button = document.querySelector<HTMLButtonElement>("#fill-form")!;
+    input.value = "Reviewed";
+    input.dispatchEvent(new Event("input"));
+    button.click();
+    button.click();
+    input.value = "Later";
+    input.dispatchEvent(new Event("input"));
+    await vi.advanceTimersByTimeAsync(0);
+    const fills = send.mock.calls.filter(([message]) => message.type === "FILL_ACTIVE_FORM");
+    expect(fills).toHaveLength(1);
+    expect(fills[0][0].payload).toMatchObject({ values: { name: "Reviewed" } });
+    expect(button.disabled).toBe(false);
+  });
 });

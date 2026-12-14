@@ -6,6 +6,9 @@ type BackgroundListener = (
   sendResponse: (response: unknown) => void,
 ) => boolean;
 
+const getURL = (name: string) => `chrome-extension://fillo/${name}`;
+const popup = { url: getURL("popup.html") };
+
 function tabWithUrl(url: string, id = 7): chrome.tabs.Tab {
   return {
     active: true,
@@ -48,6 +51,7 @@ async function loadBackgroundWithChrome(chromeMock: unknown): Promise<Background
     ...(chromeMock as Record<string, unknown>),
     runtime: {
       ...((chromeMock as { runtime?: Record<string, unknown> }).runtime ?? {}),
+      getURL,
       onMessage: {
         addListener,
       },
@@ -70,6 +74,7 @@ async function loadBackgroundWithBrowser(browserMock: unknown): Promise<Backgrou
     ...(browserMock as Record<string, unknown>),
     runtime: {
       ...((browserMock as { runtime?: Record<string, unknown> }).runtime ?? {}),
+      getURL,
       onMessage: {
         addListener,
       },
@@ -120,7 +125,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith({
@@ -168,7 +173,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith({
@@ -199,7 +204,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener(null as unknown as BackgroundRequest, {}, sendResponse)).toBe(true);
+    expect(listener(null as unknown as BackgroundRequest, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith({
@@ -222,7 +227,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "FILL_ACTIVE_FORM" } as unknown as BackgroundRequest, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "FILL_ACTIVE_FORM" } as unknown as BackgroundRequest, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith({
@@ -256,7 +261,7 @@ describe("background", () => {
             },
           },
         } as unknown as BackgroundRequest,
-        {},
+        popup,
         sendResponse,
       ),
     ).toBe(true);
@@ -287,7 +292,7 @@ describe("background", () => {
           type: "RUN_STORAGE_MUTATION",
           payload: { kind: "save_profile" },
         } as unknown as BackgroundRequest,
-        {},
+        popup,
         sendResponse,
       ),
     ).toBe(true);
@@ -325,7 +330,7 @@ describe("background", () => {
             },
           },
         } as unknown as BackgroundRequest,
-        {},
+        popup,
         sendResponse,
       ),
     ).toBe(true);
@@ -369,7 +374,7 @@ describe("background", () => {
             },
           },
         } as unknown as BackgroundRequest,
-        {},
+        popup,
         sendResponse,
       ),
     ).toBe(true);
@@ -412,7 +417,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith(
@@ -441,14 +446,14 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith({
         ok: true,
         data: {
           status: "invalid_url",
-          pageUrl: "https://docs.google.com/forms/d/abc123/edit#responses",
+          pageUrl: "https://docs.google.com/forms/d/abc123/edit",
         },
       });
     });
@@ -472,7 +477,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith({
@@ -503,7 +508,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith({
@@ -548,7 +553,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith(
@@ -590,7 +595,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith(
@@ -624,7 +629,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith({
@@ -673,7 +678,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith(
@@ -706,7 +711,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith({
@@ -738,7 +743,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith({
@@ -769,7 +774,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith({
@@ -808,7 +813,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith({
@@ -859,7 +864,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith({
@@ -907,7 +912,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith({
@@ -947,7 +952,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith({
@@ -994,7 +999,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith({
@@ -1043,7 +1048,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith({
@@ -1092,7 +1097,7 @@ describe("background", () => {
     });
     const sendResponse = vi.fn();
 
-    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, {}, sendResponse)).toBe(true);
+    expect(listener({ type: "GET_ACTIVE_FORM_CONTEXT" }, popup, sendResponse)).toBe(true);
 
     await vi.waitFor(() => {
       expect(sendResponse).toHaveBeenCalledWith({
@@ -1146,7 +1151,7 @@ describe("background", () => {
             values: { "field-1": "Toufiq" },
           },
         },
-        {},
+        popup,
         sendResponse,
       ),
     ).toBe(true);
@@ -1162,5 +1167,27 @@ describe("background", () => {
       expect.objectContaining({ type: "FILL_FORM" }),
       expect.any(Function),
     );
+  });
+
+  it("limits storage access where supported and accepts operations only from extension pages", async () => {
+    const setAccessLevel = vi.fn().mockResolvedValue(undefined);
+    const set = vi.fn();
+    const listener = await loadBackgroundWithChrome({ storage: { local: { setAccessLevel, set } } });
+    expect(setAccessLevel).toHaveBeenCalledWith({ accessLevel: "TRUSTED_CONTEXTS" });
+    const respond = vi.fn();
+    listener({ type: "RUN_STORAGE_MUTATION", payload: { kind: "clear_history" } }, {}, respond);
+    expect(respond).toHaveBeenCalledWith(expect.objectContaining({ ok: false }));
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it("stops before scanning if the active form changed since review", async () => {
+    const sendMessage = vi.fn();
+    const listener = await loadBackgroundWithBrowser({
+      tabs: { query: async () => [tabWithUrl("https://docs.google.com/forms/d/e/next/viewform")], sendMessage },
+    });
+    const respond = vi.fn();
+    listener({ type: "FILL_ACTIVE_FORM", payload: { formKey: "original", values: {} } }, popup, respond);
+    await vi.waitFor(() => expect(respond).toHaveBeenCalledWith(expect.objectContaining({ ok: false })));
+    expect(sendMessage).not.toHaveBeenCalled();
   });
 });

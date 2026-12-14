@@ -1,3 +1,4 @@
+import { hasOwnKey, hasOwnOptionalString, isFillResult, isScanResult, isStringRecord } from "../../core/validation";
 import {
   hasBrowserRuntime,
   runtimeOpenOptionsPage,
@@ -6,6 +7,7 @@ import {
 import {
   getSelectableOptions,
   isChoiceWithOtherValue,
+  isEmailConsentField,
   isGridValue,
   isValidDateValue,
   isValidTimeValue,
@@ -18,8 +20,7 @@ import {
   deletePreset,
   getFormHistory,
   getPresetByFormKey,
-  getProfiles,
-  getSettings,
+  getOverview,
   saveHistoryEntry,
   savePreset,
 } from "../../core/storage";
@@ -52,7 +53,7 @@ type PopupState = {
   suppressedMappingFieldIds: Set<string>;
   preset: FormPreset | null;
   skippedFillFieldIds: string[];
-  autoLoadMatchingProfile: boolean;
+  suggestedProfileId: string | null;
   confirmBeforeFill: boolean;
 };
 
@@ -71,12 +72,11 @@ const state: PopupState = {
   suppressedMappingFieldIds: new Set<string>(),
   preset: null,
   skippedFillFieldIds: [],
-  autoLoadMatchingProfile: true,
+  suggestedProfileId: null,
   confirmBeforeFill: true,
 };
 
 const AUTOSAVE_DELAY_MS = 500;
-const MAX_HISTORY_ENTRIES = 25;
 
 const formTitle = document.querySelector<HTMLHeadingElement>("#form-title")!;
 const formMeta = document.querySelector<HTMLParagraphElement>("#form-meta")!;
@@ -158,23 +158,6 @@ function getSuggestedProfileId(): string | null {
   return getRankedProfileSuggestions()[0]?.profile.id ?? null;
 }
 
-function normalizePopupHistory(
-  entries: FormHistoryEntry[],
-): FormHistoryEntry[] {
-  const latestByFormKey = new Map<string, FormHistoryEntry>();
-
-  for (const entry of entries) {
-    const previous = latestByFormKey.get(entry.formKey);
-    if (!previous || entry.lastFilledAt >= previous.lastFilledAt) {
-      latestByFormKey.set(entry.formKey, entry);
-    }
-  }
-
-  return Array.from(latestByFormKey.values())
-    .sort((left, right) => right.lastFilledAt - left.lastFilledAt)
-    .slice(0, MAX_HISTORY_ENTRIES);
-}
-
 function setInvalidPageState(title: string, message: string): void {
   state.activeForm = null;
   formTitle.textContent = "Google Form Required";
@@ -208,169 +191,6 @@ async function sendBackgroundMessage<T>(
   return response.data as T;
 }
 
-function isFillResult(value: unknown): value is FillResult {
-  if (!isStringRecord(value)) {
-    return false;
-  }
-
-  return (
-    hasOwnKey(value, "filledFieldIds") &&
-    isStringArray(value.filledFieldIds) &&
-    hasOwnKey(value, "skippedFieldIds") &&
-    isStringArray(value.skippedFieldIds)
-  );
-}
-
-function isStringRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function hasOwnKey(value: Record<string, unknown>, key: string): boolean {
-  return Object.hasOwn(value, key);
-}
-
-function isDenseArrayOf(value: unknown, isItem: (item: unknown) => boolean): value is unknown[] {
-  if (!Array.isArray(value)) {
-    return false;
-  }
-
-  for (let index = 0; index < value.length; index += 1) {
-    if (!Object.hasOwn(value, index) || !isItem(value[index])) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-function hasOwnString(value: Record<string, unknown>, key: string): boolean {
-  return hasOwnKey(value, key) && typeof value[key] === "string";
-}
-
-function hasOwnBoolean(value: Record<string, unknown>, key: string): boolean {
-  return hasOwnKey(value, key) && typeof value[key] === "boolean";
-}
-
-function isStringArray(value: unknown): value is string[] {
-  if (!Array.isArray(value)) {
-    return false;
-  }
-
-  for (let index = 0; index < value.length; index += 1) {
-    if (!Object.hasOwn(value, index) || typeof value[index] !== "string") {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-function hasUniqueStrings(value: string[]): boolean {
-  return new Set(value).size === value.length;
-}
-
-function hasUniqueDetectedFieldIds(fields: unknown[]): boolean {
-  const fieldIds = fields
-    .filter(isStringRecord)
-    .map((field) => field.id)
-    .filter((fieldId): fieldId is string => typeof fieldId === "string");
-  return hasUniqueStrings(fieldIds) && fieldIds.length === fields.length;
-}
-
-function hasOwnOptionalString(value: Record<string, unknown>, key: string): boolean {
-  return !(key in value) || (hasOwnKey(value, key) && (value[key] === undefined || typeof value[key] === "string"));
-}
-
-function hasOwnOptionalStringArray(value: Record<string, unknown>, key: string): boolean {
-  const fieldValue = value[key];
-  return (
-    !(key in value) ||
-    (hasOwnKey(value, key) && (fieldValue === undefined || isStringArray(fieldValue)))
-  );
-}
-
-function isDetectedField(value: unknown): value is DetectedField {
-  const allowedTypes = new Set(["text", "textarea", "radio", "checkbox", "dropdown", "scale", "date", "time", "grid"]);
-  if (!isStringRecord(value)) {
-    return false;
-  }
-
-  const field = value;
-  const optionBackedTypes = new Set(["radio", "checkbox", "dropdown", "scale", "grid"]);
-  const otherOptionTypes = new Set(["radio", "checkbox"]);
-  const gridRows = field.gridRows;
-  const gridRowIds = field.gridRowIds;
-  const optionsValid = optionBackedTypes.has(field.type as string)
-    ? hasOwnKey(field, "options") &&
-      isStringArray(field.options)
-    : hasOwnOptionalStringArray(field, "options");
-  const textSubtypeValid =
-    field.type === "text"
-      ? !("textSubtype" in field) ||
-        (hasOwnKey(field, "textSubtype") &&
-          (field.textSubtype === undefined ||
-            field.textSubtype === "text" ||
-            field.textSubtype === "email" ||
-            field.textSubtype === "number" ||
-            field.textSubtype === "tel" ||
-            field.textSubtype === "url"))
-      : !("textSubtype" in field) || (hasOwnKey(field, "textSubtype") && field.textSubtype === undefined);
-  const otherOptionValid =
-    otherOptionTypes.has(field.type as string)
-      ? hasOwnOptionalString(field, "otherOption") &&
-        (typeof field.otherOption !== "string" || (isStringArray(field.options) && field.options.includes(field.otherOption)))
-      : !("otherOption" in field) || (hasOwnKey(field, "otherOption") && field.otherOption === undefined);
-  const gridMetadataValid =
-    field.type === "grid"
-      ? hasOwnKey(field, "gridRows") &&
-        isStringArray(gridRows) &&
-        (!("gridRowIds" in field) ||
-          (hasOwnKey(field, "gridRowIds") &&
-            (gridRowIds === undefined ||
-              (isStringArray(gridRowIds) &&
-                gridRowIds.length === gridRows.length &&
-                hasUniqueStrings(gridRowIds))))) &&
-        hasOwnKey(field, "gridMode") &&
-        (field.gridMode === "radio" || field.gridMode === "checkbox")
-      : !("gridRows" in field) && !("gridRowIds" in field) && !("gridMode" in field);
-  const scaleMetadataValid =
-    field.type === "scale"
-      ? hasOwnOptionalString(field, "scaleLowLabel") && hasOwnOptionalString(field, "scaleHighLabel")
-      : !("scaleLowLabel" in field) && !("scaleHighLabel" in field);
-
-  return (
-    hasOwnString(field, "id") &&
-    hasOwnString(field, "label") &&
-    hasOwnString(field, "normalizedLabel") &&
-    hasOwnString(field, "type") &&
-    allowedTypes.has(field.type as string) &&
-    hasOwnBoolean(field, "required") &&
-    textSubtypeValid &&
-    optionsValid &&
-    otherOptionValid &&
-    gridMetadataValid &&
-    scaleMetadataValid &&
-    hasOwnOptionalString(field, "sectionKey") &&
-    hasOwnOptionalString(field, "sectionTitle") &&
-    hasOwnOptionalString(field, "helpText")
-  );
-}
-
-function isActiveFormContext(value: unknown): value is ActiveFormContext {
-  if (!isStringRecord(value)) {
-    return false;
-  }
-
-  return (
-    hasOwnString(value, "title") &&
-    hasOwnString(value, "url") &&
-    hasOwnString(value, "formKey") &&
-    hasOwnKey(value, "fields") &&
-    isDenseArrayOf(value.fields, isDetectedField) &&
-    hasUniqueDetectedFieldIds(value.fields)
-  );
-}
-
 function isActiveFormLookup(value: unknown): value is ActiveFormLookup {
   if (!isStringRecord(value) || !hasOwnKey(value, "status")) {
     return false;
@@ -388,7 +208,7 @@ function isActiveFormLookup(value: unknown): value is ActiveFormLookup {
   }
 
   if (lookup.status === "ready" || lookup.status === "unsupported_only") {
-    return hasOwnKey(lookup, "context") && isActiveFormContext(lookup.context);
+    return hasOwnKey(lookup, "context") && isScanResult(lookup.context);
   }
 
   return !("context" in lookup);
@@ -408,19 +228,11 @@ function renderProfileSelect(): void {
   emptyOption.textContent = "No profile";
   profileSelect.append(emptyOption);
 
-  const suggestions = new Map(
-    getRankedProfileSuggestions().map((entry, index) => [
-      entry.profile.id,
-      index,
-    ]),
-  );
-
   for (const profile of state.profiles) {
     const option = document.createElement("option");
     option.value = profile.id;
-    const suggestionIndex = suggestions.get(profile.id);
     option.textContent =
-      suggestionIndex === 0 ? `${profile.name} • suggested` : profile.name;
+      profile.id === state.suggestedProfileId ? `${profile.name} • suggested` : profile.name;
     if (profile.id === state.selectedProfileId) {
       option.selected = true;
     }
@@ -903,15 +715,6 @@ function restorePresetFieldValue(field: DetectedField, fieldId: string): void {
   }
 }
 
-function findMatchingOption(
-  field: DetectedField,
-  value: string,
-): string | undefined {
-  return getSelectableOptions(field).find((option) =>
-    optionEquals(option, value),
-  );
-}
-
 function getScaleIconKind(field: DetectedField): "star" | "heart" | "thumb" {
   const normalizedLabel = normalizeText(field.label);
   if (normalizedLabel.includes("heart") || normalizedLabel.includes("love")) {
@@ -1017,14 +820,7 @@ function buildFillValues(): Record<string, FieldValue> {
           coerceFieldValueForField(field, state.values[field.id]),
         ] as const;
       })
-      .filter(
-        ([fieldId, value]) =>
-          value === null ||
-          hasPersistableFieldValue(value) ||
-          (state.activeForm?.fields.find((field) => field.id === fieldId)
-            ?.type === "dropdown" &&
-            value === null),
-      ),
+      .filter(([, value]) => value === null || hasPersistableFieldValue(value)),
   ) as Record<string, FieldValue>;
 }
 
@@ -1092,14 +888,15 @@ function buildPresetPayload(): FormPreset | null {
     return null;
   }
 
+  const fields = state.activeForm.fields.filter((field) => !isEmailConsentField(field));
   const activeFieldIds = new Set(
-    state.activeForm.fields.map((field) => field.id),
+    fields.map((field) => field.id),
   );
   const presetValues = state.preset?.values ?? {};
   const presetMappings = state.preset?.mappings ?? {};
   const presetUnmappedFieldIds = new Set(state.preset?.unmappedFieldIds ?? []);
   const values = Object.fromEntries(
-    state.activeForm.fields
+    fields
       .map((field) => {
         const currentValue = coerceFieldValueForField(
           field,
@@ -1129,7 +926,7 @@ function buildPresetPayload(): FormPreset | null {
   const persistedMappings: Record<string, string> = {};
   const persistedUnmappedFieldIds = new Set<string>();
 
-  for (const field of state.activeForm.fields) {
+  for (const field of fields) {
     const currentMapping = state.mappings[field.id];
     const preservedPresetMapping = state.clearedFieldIds.has(field.id)
       ? presetMappings[field.id]
@@ -1156,7 +953,7 @@ function buildPresetPayload(): FormPreset | null {
     (fieldId) => activeFieldIds.has(fieldId),
   );
   const sections = Array.from(
-    state.activeForm.fields
+    fields
       .reduce<Map<string, { id: string; title: string; fieldIds: string[] }>>(
         (map, field) => {
           if (!field.sectionTitle?.trim()) {
@@ -1193,7 +990,7 @@ function buildPresetPayload(): FormPreset | null {
     name: state.preset?.name ?? state.activeForm.title,
     formTitle: state.activeForm.title,
     formUrl: state.activeForm.url,
-    fields: structuredClone(state.activeForm.fields),
+    fields: structuredClone(fields),
     values: structuredClone(values),
     mappings: persistedMappings,
     ...(normalizedUnmappedFieldIds.length
@@ -1234,9 +1031,9 @@ async function persistPreset(showStatus = false): Promise<void> {
     return;
   }
 
-  state.preset = activeForm
-    ? (await getPresetByFormKey(activeForm.formKey)) ?? preset
-    : preset;
+  const saved = activeForm ? await getPresetByFormKey(activeForm.formKey) : null;
+  if (commitVersion !== presetCommitVersion) return;
+  state.preset = saved ?? preset;
   pendingPresetId = state.preset?.id ?? pendingPresetId;
   renderPresetActions();
   if (showStatus) {
@@ -1304,7 +1101,7 @@ function getFieldType(fieldId: string): DetectedField["type"] | null {
 }
 
 function schedulePresetSave(): void {
-  if (!state.activeForm) {
+  if (!state.activeForm?.fields.some((field) => !isEmailConsentField(field))) {
     return;
   }
 
@@ -2023,7 +1820,7 @@ function applyProfile(profileId: string | null, autosave = true): void {
     const hasExplicitNoMapping =
       previousUnmappedFieldIds.has(field.id) ||
       presetUnmappedFieldIds.has(field.id);
-    const suggestedMapping = profile
+    const suggestedMapping = profile && !isEmailConsentField(field)
       ? suggestProfileKey(field, profile)
       : undefined;
     const mappingKey =
@@ -2110,10 +1907,8 @@ function applyProfile(profileId: string | null, autosave = true): void {
 }
 
 async function loadPopup(): Promise<void> {
-  const [profiles, settings, history, lookup] = await Promise.all([
-    getProfiles(),
-    getSettings(),
-    getFormHistory(),
+  const [{ profiles, settings, history }, lookup] = await Promise.all([
+    getOverview(),
     sendBackgroundMessage<ActiveFormLookup>({
       type: "GET_ACTIVE_FORM_CONTEXT",
     }),
@@ -2125,67 +1920,31 @@ async function loadPopup(): Promise<void> {
 
   state.profiles = profiles;
   state.history = history;
-  state.autoLoadMatchingProfile = settings.autoLoadMatchingProfile;
   state.confirmBeforeFill = settings.confirmBeforeFill;
   state.activeForm = lookup.context ?? null;
 
-  if (lookup.status !== "ready" || !lookup.context) {
-    const isEditModeUrl =
-      typeof lookup.pageUrl === "string" &&
-      /\/forms\/.+\/edit(?:[?#]|$)/.test(lookup.pageUrl);
-    const message =
-      lookup.status === "invalid_url"
-        ? isEditModeUrl
-          ? "Open the live Google Form view page, not the editor URL."
-          : "Open a Google Form URL like `docs.google.com/forms/...` in the current tab."
-        : lookup.status === "unsupported_only"
-          ? "This form was scanned, but only unsupported field types were detected."
-          : "No active browser tab is available for scanning.";
-    if (lookup.status === "unsupported_only" && lookup.context) {
-      setReadyState();
-      state.preset = await getPresetByFormKey(lookup.context.formKey);
-      state.excludedFieldIds = new Set(state.preset?.excludedFieldIds ?? []);
-      const suggestedProfileId = settings.autoLoadMatchingProfile
-        ? getSuggestedProfileId()
-        : null;
-      state.selectedProfileId = normalizeSelectedProfileId(
-        suggestedProfileId ?? settings.defaultProfileId,
-      );
-      formTitle.textContent = lookup.context.title;
-      const sectionCount = getNamedSectionCount(lookup.context.fields);
-      formMeta.textContent =
-        sectionCount > 0
-          ? `${lookup.context.fields.length} detected field${lookup.context.fields.length === 1 ? "" : "s"} across ${sectionCount} section${sectionCount === 1 ? "" : "s"}`
-          : `${lookup.context.fields.length} detected field${lookup.context.fields.length === 1 ? "" : "s"}`;
-      fieldsContainer.classList.remove("hidden");
-      profileControls.classList.remove("hidden");
-      renderProfileSelect();
-      applyProfile(state.selectedProfileId, false);
-      renderPresetActions();
-      setStatus(
-        state.preset
-          ? `Loaded saved preset for this form. ${message}`
-          : message,
-        "idle",
-      );
-      return;
-    }
-
+  if (!lookup.context) {
+    const isEditModeUrl = /\/forms\/.+\/edit(?:[?#]|$)/.test(lookup.pageUrl ?? "");
+    const message = lookup.status === "no_active_tab"
+      ? "No active browser tab is available for scanning."
+      : isEditModeUrl
+        ? "Open the live Google Form view page, not the editor URL."
+        : "Open a Google Form URL like `docs.google.com/forms/...` in the current tab.";
     setInvalidPageState("Open a Google Form", message);
     renderProfileSelect();
     return;
   }
 
   const activeForm = lookup.context;
+  fillFormButton.disabled = activeForm.fields.length === 0;
   setReadyState();
 
   const preset = await getPresetByFormKey(activeForm.formKey);
   state.preset = preset;
   state.excludedFieldIds = new Set(preset?.excludedFieldIds ?? []);
 
-  const suggestedProfileId = settings.autoLoadMatchingProfile
-    ? getSuggestedProfileId()
-    : null;
+  state.suggestedProfileId = getSuggestedProfileId();
+  const suggestedProfileId = settings.autoLoadMatchingProfile ? state.suggestedProfileId : null;
   state.selectedProfileId = normalizeSelectedProfileId(
     suggestedProfileId ?? settings.defaultProfileId,
   );
@@ -2199,23 +1958,27 @@ async function loadPopup(): Promise<void> {
   fieldsContainer.classList.remove("hidden");
   profileControls.classList.remove("hidden");
 
-  renderProfileSelect();
   applyProfile(state.selectedProfileId, false);
-  renderPresetActions();
-
-  setStatus(
-    preset
-      ? "Loaded saved preset for this form. Review values before filling."
-      : "",
-    "idle",
-  );
+  if (lookup.status === "unsupported_only") {
+    const message = "This form was scanned, but only unsupported field types were detected.";
+    setStatus(preset ? `Loaded saved preset for this form. ${message}` : message);
+  } else if (preset) {
+    setStatus("Loaded saved preset for this form. Review values before filling.");
+  }
 }
 
 async function handleFill(): Promise<void> {
-  if (!state.activeForm) {
-    return;
-  }
+  if (!state.activeForm || fillFormButton.disabled) return;
 
+  fillFormButton.disabled = true;
+  try {
+    await fillReviewedValues(state.activeForm);
+  } finally {
+    fillFormButton.disabled = false;
+  }
+}
+
+async function fillReviewedValues(activeForm: ActiveFormContext): Promise<void> {
   if (
     state.confirmBeforeFill &&
     !window.confirm("Fill the current Google Form with the reviewed values?")
@@ -2228,6 +1991,8 @@ async function handleFill(): Promise<void> {
     renderFields();
   }
 
+  const values = buildFillValues();
+  const profile = getSelectedProfile();
   const localWarnings: string[] = [];
   try {
     await flushPendingPresetSave();
@@ -2238,9 +2003,9 @@ async function handleFill(): Promise<void> {
   const result = await sendBackgroundMessage<FillResult>({
     type: "FILL_ACTIVE_FORM",
     payload: {
-      formKey: state.activeForm.formKey,
-      values: buildFillValues(),
-      fields: state.activeForm.fields,
+      formKey: activeForm.formKey,
+      values,
+      fields: activeForm.fields,
     },
   });
   if (!isFillResult(result)) {
@@ -2250,16 +2015,15 @@ async function handleFill(): Promise<void> {
 
   const historyEntry = {
     id: crypto.randomUUID(),
-    formKey: state.activeForm.formKey,
-    formTitle: state.activeForm.title,
-    formUrl: state.activeForm.url,
-    lastUsedProfileId: state.selectedProfileId,
-    lastUsedProfileName: getSelectedProfile()?.name ?? null,
+    formKey: activeForm.formKey,
+    formTitle: activeForm.title,
+    formUrl: activeForm.url,
+    lastUsedProfileId: profile?.id ?? null,
+    lastUsedProfileName: profile?.name ?? null,
     lastFilledAt: Date.now(),
     filledFieldCount: result.filledFieldIds.length,
     skippedFieldCount: result.skippedFieldIds.length,
   };
-  let historySaved = false;
 
   const skippedLabels = result.skippedFieldIds.map(getFieldDisplayLabel);
   const skippedTypes = result.skippedFieldIds.map(getFieldType);
@@ -2272,19 +2036,17 @@ async function handleFill(): Promise<void> {
       ? ` Could not match: ${skippedSummary}${skippedLabels.length > 3 ? `, and ${skippedLabels.length - 3} more.` : "."}`
       : "";
 
+  renderFields();
+  try {
+    await saveHistoryEntry(historyEntry);
+    state.history = await getFormHistory();
+    state.suggestedProfileId = getSuggestedProfileId();
+    renderProfileSelect();
+  } catch {
+    localWarnings.push("Local history was not saved.");
+  }
+
   if (skippedAreOnlyDropdowns) {
-    renderFields();
-    try {
-      await saveHistoryEntry(historyEntry);
-      state.history = await getFormHistory();
-      renderProfileSelect();
-      historySaved = true;
-    } catch {
-      historySaved = false;
-    }
-    if (!historySaved) {
-      localWarnings.push("Local history was not saved.");
-    }
     setStatus(
       result.filledFieldIds.length > 0
         ? `Filled ${result.filledFieldIds.length} field(s). Review dropdown selections on the form before submitting.${localWarnings.length ? ` ${localWarnings.join(" ")}` : ""}`
@@ -2292,19 +2054,6 @@ async function handleFill(): Promise<void> {
       "idle",
     );
     return;
-  }
-
-  renderFields();
-  try {
-    await saveHistoryEntry(historyEntry);
-    state.history = await getFormHistory();
-    renderProfileSelect();
-    historySaved = true;
-  } catch {
-    historySaved = false;
-  }
-  if (!historySaved) {
-    localWarnings.push("Local history was not saved.");
   }
 
   setStatus(
@@ -2356,6 +2105,9 @@ function handleClear(): void {
         }
       });
     presetSaveInFlight = restorePromise;
+    void restorePromise.catch(() => {
+      setStatus("Could not restore the saved preset after clearing the review.", "error");
+    });
   }
 
   if (state.activeForm) {

@@ -80,6 +80,7 @@ async function loadOptionsModule() {
 describe("options", () => {
   beforeEach(() => {
     document.documentElement.innerHTML = optionsHtml;
+    vi.stubGlobal("confirm", () => true);
     vi.stubGlobal("navigator", createNavigatorLocksMock());
   });
 
@@ -2361,5 +2362,50 @@ describe("options", () => {
         "Import payload must be a valid version 1 backup with well-formed profiles, presets, settings, and history.",
       );
     });
+  });
+
+  it("keeps the latest settings when a second toggle changes during a write", async () => {
+    const mock = createStorageMock({ profiles: [], presets: [] });
+    vi.stubGlobal("chrome", mock.chrome);
+    await loadOptionsModule();
+    const original = mock.chrome.storage.local.set;
+    let finish: (() => void) | undefined;
+    mock.chrome.storage.local.set = (data, done) => {
+      finish = () => original(data, done);
+    };
+    document.querySelector<HTMLInputElement>("#auto-load-profile")!.click();
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    document.querySelector<HTMLInputElement>("#confirm-before-fill")!.click();
+    mock.chrome.storage.local.set = original;
+    finish!();
+    await vi.waitFor(() => expect(mock.state.settings).toMatchObject({
+      autoLoadMatchingProfile: false, confirmBeforeFill: false,
+    }));
+  });
+
+  it("keeps two newly added profiles with identical names separate", async () => {
+    const mock = createStorageMock({ profiles: [], presets: [] });
+    vi.stubGlobal("chrome", mock.chrome);
+    await loadOptionsModule();
+    const add = document.querySelector<HTMLButtonElement>("#add-profile")!;
+    add.click();
+    await vi.waitFor(() => expect(document.querySelectorAll("[data-profile-id]")).toHaveLength(1));
+    add.click();
+    await vi.waitFor(() => expect(document.querySelectorAll("[data-profile-id]")).toHaveLength(2));
+    const ids = Array.from(document.querySelectorAll<HTMLElement>("[data-profile-id]"), (card) => card.dataset.profileId);
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  it("leaves data intact when a confirmation dialog is unavailable", async () => {
+    const mock = createStorageMock({ profiles: [], presets: [] });
+    const write = vi.spyOn(mock.chrome.storage.local, "set");
+    vi.stubGlobal("chrome", mock.chrome);
+    vi.stubGlobal("confirm", () => { throw new Error("Dialog unavailable"); });
+    await loadOptionsModule();
+    document.querySelector<HTMLTextAreaElement>("#backup-payload")!.value = '{"version":1,"profiles":[]}';
+    document.querySelector<HTMLButtonElement>("#import-data")!.click();
+    document.querySelector<HTMLButtonElement>("#clear-data")!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(write).not.toHaveBeenCalled();
   });
 });

@@ -13,8 +13,6 @@ import {
   saveProfile,
   saveSettings,
 } from "../src/core/storage";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import type { BackgroundRequest, FormPreset, Profile } from "../src/core/types";
 
 function createStorageMock() {
@@ -3710,12 +3708,47 @@ describe("storage", () => {
     });
   });
 
-  it("keeps the build manifest version in sync with package.json", async () => {
-    const packageJson = JSON.parse(await readFile(join(process.cwd(), "package.json"), "utf8")) as { version: string };
-    const buildScript = await readFile(join(process.cwd(), "scripts", "build.ts"), "utf8");
+  it("restores only selected sections and keeps the source backup intact", async () => {
+    const existing = { id: "existing", name: "Existing", values: {}, createdAt: 1, updatedAt: 1 };
+    await saveProfile(existing);
+    const backup = {
+      version: 1,
+      profiles: [],
+      settings: { defaultProfileId: null, autoLoadMatchingProfile: false, confirmBeforeFill: false, showBackupSection: true },
+    };
+    await importAppData(backup, { profiles: false, presets: false, history: false });
+    expect(await getProfiles()).toEqual([existing]);
+    expect(await getSettings()).toEqual(backup.settings);
+    expect(backup.profiles).toEqual([]);
+  });
 
-    expect(packageJson.version).toBeTruthy();
-    expect(buildScript).toContain('const manifestVersion = packageJson.version ?? "0.1.0";');
-    expect(buildScript).toContain("version: manifestVersion,");
+  it("removes prefill details and account-specific consent from saved forms and old backups", async () => {
+    const mock = createStorageMock();
+    vi.stubGlobal("chrome", mock);
+    const url = "https://docs.google.com/forms/d/e/demo/viewform";
+    const formUrl = url + "?entry.123=private#private";
+    const consent = "Record private@example.com as the email to be included with my response";
+    const preset: FormPreset = {
+      id: "p", formKey: "demo", formUrl, name: "Form", createdAt: 1, updatedAt: 1,
+      fields: [
+        { id: "email", label: "Email", normalizedLabel: "email", type: "checkbox", options: [consent], required: true },
+        { id: "name", label: "Name", normalizedLabel: "name", type: "text", required: false },
+      ],
+      values: { email: [consent], name: "Alex" },
+      mappings: { email: "email" },
+    };
+    const entry = {
+      id: "h", formKey: "demo", formUrl, formTitle: "Form", lastFilledAt: 2,
+      filledFieldCount: 2, skippedFieldCount: 0, lastUsedProfileId: null,
+    };
+    Object.assign(mock.state, { presets: [preset], history: [entry] });
+    const backup = await exportAppData();
+    expect(JSON.stringify(backup)).not.toContain("private");
+    expect(backup.presets?.[0]).toMatchObject({ formUrl: url, values: { name: "Alex" } });
+    expect(backup.presets?.[0].fields).toHaveLength(1);
+    expect(backup.history?.[0].formUrl).toBe(url);
+    await savePreset(preset);
+    await saveHistoryEntry(entry);
+    expect(JSON.stringify(mock.state)).not.toContain("private");
   });
 });

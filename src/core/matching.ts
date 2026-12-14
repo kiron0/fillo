@@ -1,6 +1,6 @@
 import type { DetectedField, FieldValue, FormHistoryEntry, Profile } from "./types";
 import { normalizeFieldValueForField } from "./field-value-normalization";
-import { normalizeText, profileKeyCandidates, tokenize } from "./normalization";
+import { normalizeProfileCandidate, normalizeText, profileKeyCandidates, tokenize } from "./normalization";
 
 export interface MatchedFieldValue {
   value: FieldValue;
@@ -16,9 +16,7 @@ export interface RankedProfileSuggestion {
   lastUsedAt: number;
 }
 
-function scoreTokens(left: string, right: string): number {
-  const leftTokens = new Set(tokenize(left));
-  const rightTokens = new Set(tokenize(right));
+function scoreTokens(leftTokens: Set<string>, rightTokens: Set<string>): number {
   if (!leftTokens.size || !rightTokens.size) {
     return 0;
   }
@@ -39,6 +37,7 @@ export function suggestProfileKey(field: DetectedField, profile: Profile | null)
   }
 
   const label = normalizeText(field.label);
+  const tokens = new Set(tokenize(label));
   let bestKey: string | null = null;
   let bestScore = 0;
 
@@ -50,7 +49,7 @@ export function suggestProfileKey(field: DetectedField, profile: Profile | null)
         return key;
       }
 
-      const score = scoreTokens(label, candidate);
+      const score = scoreTokens(tokens, new Set(tokenize(candidate)));
       if (score > bestScore) {
         bestKey = key;
         bestScore = score;
@@ -62,8 +61,8 @@ export function suggestProfileKey(field: DetectedField, profile: Profile | null)
 }
 
 function getProfileCandidates(profile: Profile, key: string): string[] {
-  const aliases = profile.aliases?.[key] ?? [];
-  return [...profileKeyCandidates(key), ...aliases.map(normalizeText)].filter(Boolean);
+  const aliases = profile.aliases && Object.hasOwn(profile.aliases, key) ? profile.aliases[key] : [];
+  return [...profileKeyCandidates(key), ...aliases.map(normalizeProfileCandidate)].filter(Boolean);
 }
 
 export function rankProfilesForFields(
@@ -87,25 +86,30 @@ export function rankProfilesForFields(
     }
   }
 
+  const questions = fields.map((field) => ({ field, tokens: new Set(tokenize(field.normalizedLabel)) }));
   return profiles
     .map((profile) => {
+      const keys = Object.keys(profile.values).map((key) => ({
+        value: profile.values[key],
+        candidates: getProfileCandidates(profile, key).map((label) => ({ label, tokens: new Set(tokenize(label)) })),
+      }));
       let matchedFieldCount = 0;
       let totalScore = 0;
 
-      for (const field of fields) {
+      for (const { field, tokens } of questions) {
         let bestFieldScore = 0;
-        for (const key of Object.keys(profile.values)) {
-          if (normalizeFieldValueForField(field, profile.values[key]) === undefined) {
+        for (const { value, candidates } of keys) {
+          if (normalizeFieldValueForField(field, value) === undefined) {
             continue;
           }
 
-          for (const candidate of getProfileCandidates(profile, key)) {
-            if (candidate === field.normalizedLabel) {
+          for (const candidate of candidates) {
+            if (candidate.label === field.normalizedLabel) {
               bestFieldScore = 1;
               break;
             }
 
-            bestFieldScore = Math.max(bestFieldScore, scoreTokens(field.normalizedLabel, candidate));
+            bestFieldScore = Math.max(bestFieldScore, scoreTokens(tokens, candidate.tokens));
           }
 
           if (bestFieldScore === 1) {

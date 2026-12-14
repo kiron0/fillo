@@ -24,6 +24,18 @@ export type FieldValue = string | string[] | number | boolean | null | ChoiceWit
 
 export type ProfileValue = string | string[] | boolean | number;
 
+export type ProfileInputType =
+  | "text"
+  | "textarea"
+  | "date"
+  | "time"
+  | "number"
+  | "boolean"
+  | "radio"
+  | "checkbox"
+  | "dropdown"
+  | "scale";
+
 export type MessageResponse<T> = {
   ok: boolean;
   data?: T;
@@ -53,6 +65,7 @@ export interface Profile {
   id: string;
   name: string;
   values: Record<string, ProfileValue>;
+  inputTypes?: Record<string, ProfileInputType>;
   aliases?: Record<string, string[]>;
   createdAt: number;
   updatedAt: number;
@@ -133,12 +146,6 @@ export interface ActiveFormContext {
   url: string;
   formKey: string;
   fields: DetectedField[];
-  debug?: {
-    titleSource: string;
-    documentTitle?: string;
-    metaTitle?: string;
-    structuredTitle?: string;
-  };
 }
 
 export interface ActiveFormLookup {

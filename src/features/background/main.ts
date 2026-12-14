@@ -1,4 +1,9 @@
-import { addRuntimeMessageListener, runtimeManifestVersion, scriptingExecuteScript, tabsQuery, tabsSendMessage } from "../../core/browser-api";
+import { cleanFormUrl, extractGoogleFormId } from "../../core/form-key";
+import { hasOwnKey, hasOwnString, isFillRequest, isFillResult, isScanResult, isStringRecord } from "../../core/validation";
+import {
+  addRuntimeMessageListener, isExtensionPage, restrictLocalStorage, runtimeManifestVersion,
+  scriptingExecuteScript, tabsQuery, tabsSendMessage,
+} from "../../core/browser-api";
 import {
   clearAllDataDirect,
   clearHistoryDirect,
@@ -9,12 +14,15 @@ import {
   savePresetDirect,
   saveProfileDirect,
   saveSettingsDirect,
-  isFieldValue,
   validateImportedAppData,
 } from "../../core/storage-ops";
-import type { ActiveFormLookup, BackgroundRequest, ContentRequest, DetectedField, FillRequest, FillResult, MessageResponse, ScanResult } from "../../core/types";
+import type { ActiveFormLookup, BackgroundRequest, ContentRequest, FillResult, MessageResponse, ScanResult } from "../../core/types";
 
-const SCAN_RETRY_ATTEMPTS = 20;
+void restrictLocalStorage().catch(() => {
+  console.warn("Fillo could not restrict local storage to extension pages.");
+});
+
+const SCAN_RETRY_ATTEMPTS = 6;
 const SCAN_RETRY_DELAY_MS = 400;
 let storageMutationQueue: Promise<void> = Promise.resolve();
 
@@ -36,93 +44,6 @@ async function sendToTab<T>(tabId: number, message: ContentRequest): Promise<T> 
   return response.data as T;
 }
 
-function parseUrl(url: string | undefined): URL | null {
-  if (!url) {
-    return null;
-  }
-
-  try {
-    return new URL(url);
-  } catch {
-    return null;
-  }
-}
-
-function isLiveGoogleFormUrl(url: string | undefined): boolean {
-  const parsed = parseUrl(url);
-  if (!parsed || parsed.hostname !== "docs.google.com") {
-    return false;
-  }
-
-  return /^\/forms\/(?:u\/\d+\/)?d\/(?:e\/)?[a-zA-Z0-9_-]+\/(?:viewform|formResponse)\/?$/.test(parsed.pathname);
-}
-
-function isStringRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function hasOwnKey(value: Record<string, unknown>, key: string): boolean {
-  return Object.hasOwn(value, key);
-}
-
-function hasOnlyOwnEnumerableProperties(value: Record<string, unknown>): boolean {
-  for (const key in value) {
-    if (!hasOwnKey(value, key)) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-function isDenseArrayOf(value: unknown, isItem: (item: unknown) => boolean): value is unknown[] {
-  if (!Array.isArray(value)) {
-    return false;
-  }
-
-  for (let index = 0; index < value.length; index += 1) {
-    if (!Object.hasOwn(value, index) || !isItem(value[index])) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-function hasOwnString(value: Record<string, unknown>, key: string): boolean {
-  return hasOwnKey(value, key) && typeof value[key] === "string";
-}
-
-function hasOwnBoolean(value: Record<string, unknown>, key: string): boolean {
-  return hasOwnKey(value, key) && typeof value[key] === "boolean";
-}
-
-function isStringArray(value: unknown): value is string[] {
-  if (!Array.isArray(value)) {
-    return false;
-  }
-
-  for (let index = 0; index < value.length; index += 1) {
-    if (!Object.hasOwn(value, index) || typeof value[index] !== "string") {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-function hasOwnOptionalString(value: Record<string, unknown>, key: string): boolean {
-  return !(key in value) || (hasOwnKey(value, key) && (value[key] === undefined || typeof value[key] === "string"));
-}
-
-function hasOwnOptionalStringArray(value: Record<string, unknown>, key: string): boolean {
-  const fieldValue = value[key];
-  return (
-    !(key in value) ||
-    (hasOwnKey(value, key) && (fieldValue === undefined || isStringArray(fieldValue)))
-  );
-}
-
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -132,114 +53,6 @@ function isCurrentContentScriptPing(
   expectedVersion: string | null,
 ): boolean {
   return Boolean(ping?.ready && (!expectedVersion || ping.version === expectedVersion));
-}
-
-function isDetectedField(value: unknown): value is DetectedField {
-  if (!isStringRecord(value)) {
-    return false;
-  }
-
-  const field = value;
-  const allowedTypes = new Set(["text", "textarea", "radio", "checkbox", "dropdown", "scale", "date", "time", "grid"]);
-  const optionBackedTypes = new Set(["radio", "checkbox", "dropdown", "scale", "grid"]);
-  const otherOptionTypes = new Set(["radio", "checkbox"]);
-  const gridRows = field.gridRows;
-  const gridRowIds = field.gridRowIds;
-  const optionsValid = optionBackedTypes.has(field.type as string)
-    ? hasOwnKey(field, "options") &&
-      isStringArray(field.options)
-    : hasOwnOptionalStringArray(field, "options");
-  const textSubtypeValid =
-    field.type === "text"
-      ? !("textSubtype" in field) ||
-        (hasOwnKey(field, "textSubtype") &&
-          (field.textSubtype === undefined ||
-            field.textSubtype === "text" ||
-            field.textSubtype === "email" ||
-            field.textSubtype === "number" ||
-            field.textSubtype === "tel" ||
-            field.textSubtype === "url"))
-      : !("textSubtype" in field) || (hasOwnKey(field, "textSubtype") && field.textSubtype === undefined);
-  const otherOptionValid =
-    otherOptionTypes.has(field.type as string)
-      ? hasOwnOptionalString(field, "otherOption") &&
-        (typeof field.otherOption !== "string" || (isStringArray(field.options) && field.options.includes(field.otherOption)))
-      : !("otherOption" in field) || (hasOwnKey(field, "otherOption") && field.otherOption === undefined);
-  const gridMetadataValid =
-    field.type === "grid"
-      ? hasOwnKey(field, "gridRows") &&
-        isStringArray(gridRows) &&
-        (!("gridRowIds" in field) ||
-          (hasOwnKey(field, "gridRowIds") &&
-            (gridRowIds === undefined ||
-              (isStringArray(gridRowIds) &&
-                gridRowIds.length === gridRows.length)))) &&
-        hasOwnKey(field, "gridMode") &&
-        (field.gridMode === "radio" || field.gridMode === "checkbox")
-      : !("gridRows" in field) && !("gridRowIds" in field) && !("gridMode" in field);
-  const scaleMetadataValid =
-    field.type === "scale"
-      ? hasOwnOptionalString(field, "scaleLowLabel") && hasOwnOptionalString(field, "scaleHighLabel")
-      : !("scaleLowLabel" in field) && !("scaleHighLabel" in field);
-
-  return (
-    hasOwnString(field, "id") &&
-    hasOwnString(field, "label") &&
-    hasOwnString(field, "normalizedLabel") &&
-    hasOwnString(field, "type") &&
-    allowedTypes.has(field.type as string) &&
-    hasOwnBoolean(field, "required") &&
-    textSubtypeValid &&
-    optionsValid &&
-    otherOptionValid &&
-    gridMetadataValid &&
-    scaleMetadataValid &&
-    hasOwnOptionalString(field, "sectionKey") &&
-    hasOwnOptionalString(field, "sectionTitle") &&
-    hasOwnOptionalString(field, "helpText")
-  );
-}
-
-function isScanResult(value: unknown): value is ScanResult {
-  if (!isStringRecord(value)) {
-    return false;
-  }
-
-  return (
-    hasOwnString(value, "title") &&
-    hasOwnString(value, "url") &&
-    hasOwnString(value, "formKey") &&
-    hasOwnKey(value, "fields") &&
-    isDenseArrayOf(value.fields, isDetectedField)
-  );
-}
-
-function isFillResult(value: unknown): value is FillResult {
-  if (!isStringRecord(value)) {
-    return false;
-  }
-
-  return (
-    hasOwnKey(value, "filledFieldIds") &&
-    isStringArray(value.filledFieldIds) &&
-    hasOwnKey(value, "skippedFieldIds") &&
-    isStringArray(value.skippedFieldIds)
-  );
-}
-
-function isFillRequest(value: unknown): value is FillRequest {
-  if (
-    !isStringRecord(value) ||
-    !hasOwnString(value, "formKey") ||
-    !hasOwnKey(value, "values") ||
-    !isStringRecord(value.values) ||
-    !hasOnlyOwnEnumerableProperties(value.values) ||
-    !Object.values(value.values).every(isFieldValue)
-  ) {
-    return false;
-  }
-
-  return !("fields" in value) || (hasOwnKey(value, "fields") && isDenseArrayOf(value.fields, isDetectedField));
 }
 
 function isStorageMutationPayload(value: unknown): value is Extract<BackgroundRequest, { type: "RUN_STORAGE_MUTATION" }>["payload"] {
@@ -318,7 +131,7 @@ async function ensureContentScript(tabId: number): Promise<void> {
   }
 }
 
-async function scanActiveFormWithRetry(tabId: number): Promise<ScanResult> {
+async function scanActiveFormWithRetry(tabId: number, formKey: string): Promise<ScanResult> {
   await ensureContentScript(tabId);
 
   let lastScan: ScanResult | null = null;
@@ -329,13 +142,18 @@ async function scanActiveFormWithRetry(tabId: number): Promise<ScanResult> {
       throw new Error("Content script scan response was malformed");
     }
 
+    if (scan.formKey !== formKey || extractGoogleFormId(scan.url) !== formKey) {
+      throw new Error("The form changed during scanning. Reopen Fillo on the current form.");
+    }
     lastScan = scan;
 
     if (scan.fields.length > 0) {
       return scan;
     }
 
-    await sleep(SCAN_RETRY_DELAY_MS);
+    if (attempt + 1 < SCAN_RETRY_ATTEMPTS) {
+      await sleep(SCAN_RETRY_DELAY_MS);
+    }
   }
 
   if (lastScan) {
@@ -358,9 +176,12 @@ function enqueueStorageMutation<T>(action: () => Promise<T>): Promise<T> {
   return run;
 }
 
-addRuntimeMessageListener<BackgroundRequest>((message, _sender, sendResponse) => {
+addRuntimeMessageListener<BackgroundRequest>((message, sender, sendResponse) => {
   (async () => {
     try {
+      if (!isExtensionPage(sender)) {
+        throw new Error("Open Fillo to perform this action.");
+      }
       if (!isBackgroundRequest(message)) {
         throw new Error("Malformed background message");
       }
@@ -378,34 +199,24 @@ addRuntimeMessageListener<BackgroundRequest>((message, _sender, sendResponse) =>
             return;
           }
 
-          if (tab.url?.startsWith("https://forms.gle/")) {
+          const formKey = extractGoogleFormId(tab.url ?? "");
+          if (!formKey) {
             sendResponse({
               ok: true,
               data: {
                 status: "invalid_url",
-                pageUrl: tab.url,
+                pageUrl: tab.url?.split(/[?#]/, 1)[0],
               } satisfies ActiveFormLookup,
             } satisfies MessageResponse<ActiveFormLookup>);
             return;
           }
 
-          if (!isLiveGoogleFormUrl(tab.url)) {
-            sendResponse({
-              ok: true,
-              data: {
-                status: "invalid_url",
-                pageUrl: tab.url,
-              } satisfies ActiveFormLookup,
-            } satisfies MessageResponse<ActiveFormLookup>);
-            return;
-          }
-
-          const scan = await scanActiveFormWithRetry(tab.id);
+          const scan = await scanActiveFormWithRetry(tab.id, formKey);
           sendResponse({
             ok: true,
             data: {
               status: hasSupportedFillableField(scan) ? "ready" : "unsupported_only",
-              pageUrl: tab.url,
+              pageUrl: cleanFormUrl(scan.url),
               context: scan,
             } satisfies ActiveFormLookup,
           } satisfies MessageResponse<ActiveFormLookup>);
@@ -413,14 +224,15 @@ addRuntimeMessageListener<BackgroundRequest>((message, _sender, sendResponse) =>
         }
         case "FILL_ACTIVE_FORM": {
           const tab = await getActiveTab();
-          if (typeof tab?.id !== "number" || !isLiveGoogleFormUrl(tab.url)) {
+          const formKey = extractGoogleFormId(tab?.url ?? "");
+          if (typeof tab?.id !== "number" || !formKey) {
             throw new Error("Open a live Google Form before filling fields.");
           }
 
-          const scan = await scanActiveFormWithRetry(tab.id);
-          if (scan.formKey !== message.payload.formKey) {
+          if (formKey !== message.payload.formKey) {
             throw new Error("The active tab changed to a different Google Form. Reopen the popup on the current form and try again.");
           }
+          const scan = await scanActiveFormWithRetry(tab.id, formKey);
           const result = await sendToTab<FillResult>(tab.id, {
             type: "FILL_FORM",
             payload: {

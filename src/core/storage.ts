@@ -38,13 +38,19 @@ function isStringRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function hasOnlyAllowedOwnKeys(value: Record<string, unknown>, allowedKeys: ReadonlySet<string>): boolean {
+  return Object.keys(value).every((key) => allowedKeys.has(key));
+}
+
 function isOwnOptionalBoolean(value: Record<string, unknown>, key: keyof ExportSelection): boolean {
   return !(key in value) || (Object.hasOwn(value, key) && typeof value[key] === "boolean");
 }
 
 function isPartialExportSelection(value: unknown): value is Partial<ExportSelection> {
+  const allowedKeys = new Set(["profiles", "presets", "settings", "history"]);
   return (
     isStringRecord(value) &&
+    hasOnlyAllowedOwnKeys(value, allowedKeys) &&
     isOwnOptionalBoolean(value, "profiles") &&
     isOwnOptionalBoolean(value, "presets") &&
     isOwnOptionalBoolean(value, "settings") &&
@@ -102,6 +108,8 @@ async function runMutation<T>(
 
   return action();
 }
+
+export { readOverviewDirect as getOverview, readAllDirect as getAppData } from "./storage-ops";
 
 export async function getProfiles(): Promise<Profile[]> {
   return readProfilesDirect();
@@ -212,14 +220,14 @@ export async function importAppData(payload: ImportedAppData, selection: Partial
     ...selection,
   };
 
-  const nextPayload: ImportedAppData = {
-    ...payload,
-    selection: resolvedSelection,
-    ...(resolvedSelection.profiles ? {} : { profiles: undefined }),
-    ...(resolvedSelection.presets ? {} : { presets: undefined }),
-    ...(resolvedSelection.settings ? {} : { settings: undefined }),
-    ...(resolvedSelection.history ? {} : { history: undefined }),
-  };
+  const nextPayload: ImportedAppData = { ...payload, selection: resolvedSelection };
+  // An omitted section means "keep existing". An explicit undefined is an
+  // invalid section and survives structured cloning in Firefox.
+  for (const section of Object.keys(resolvedSelection) as (keyof ExportSelection)[]) {
+    if (!resolvedSelection[section]) {
+      delete nextPayload[section];
+    }
+  }
 
   await runMutation({ kind: "import_app_data", data: nextPayload }, () => importAppDataDirect(nextPayload));
 }

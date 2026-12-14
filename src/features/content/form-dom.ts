@@ -1,6 +1,8 @@
-import { createFormKey } from "../../core/form-key";
+import { isChoiceWithOtherValue, isGridValue, isValidDateValue, isValidTimeValue } from "../../core/field-value-normalization";
+import { isStringArray } from "../../core/validation";
+import { cleanFormUrl, createFormKey } from "../../core/form-key";
 import { normalizeText, optionEquals } from "../../core/normalization";
-import type { ChoiceWithOtherValue, DetectedField, FieldType, FieldValue, FillRequest, FillResult, GridValue, ScanResult } from "../../core/types";
+import type { DetectedField, FieldType, FieldValue, FillRequest, FillResult, ScanResult } from "../../core/types";
 
 type FieldDescriptor = {
   field: DetectedField;
@@ -16,13 +18,6 @@ type FieldIdentity = {
   helpText?: string;
 };
 
-type FormTitleDebug = {
-  titleSource: string;
-  documentTitle?: string;
-  metaTitle?: string;
-  structuredTitle?: string;
-};
-
 const POPUP_OPTION_RETRY_ATTEMPTS = 8;
 const POPUP_OPTION_RETRY_DELAY_MS = 50;
 const POPUP_FILL_ATTEMPTS = 2;
@@ -30,16 +25,21 @@ const POPUP_KEYBOARD_STEP_DELAY_MS = 30;
 
 function isVisible(element: Element): boolean {
   const node = element as HTMLElement;
-  if (node.hidden) {
+  if (node.closest("[hidden], [inert]")) {
     return false;
   }
 
-  const style = window.getComputedStyle(node);
-  return style.display !== "none" && style.visibility !== "hidden";
-}
+  if (typeof node.checkVisibility === "function") {
+    return node.checkVisibility({ visibilityProperty: true });
+  }
 
-function textContent(element: Element | null): string {
-  return normalizeText(element?.textContent ?? "");
+  for (let current: HTMLElement | null = node; current; current = current.parentElement) {
+    const style = window.getComputedStyle(current);
+    if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") {
+      return false;
+    }
+  }
+  return true;
 }
 
 function rawTextContent(element: Element | null | undefined): string {
@@ -113,7 +113,7 @@ function getQuestionContainers(root: Document): HTMLElement[] {
   const seen = new Set(candidates);
 
   for (const checkbox of Array.from(root.querySelectorAll<HTMLElement>('[role="checkbox"]')).filter(isVisible)) {
-    if (candidates.some((container) => container.contains(checkbox))) {
+    if (checkbox.closest('[role="listitem"], .Qr7Oae')) {
       continue;
     }
 
@@ -311,13 +311,71 @@ function parsePublicLoadData(root: Document): unknown[] | null {
       continue;
     }
 
-    const match = source.match(/FB_PUBLIC_LOAD_DATA_\s*=\s*(\[[\s\S]*\]);?\s*$/);
-    if (!match) {
+    const startMatch = source.match(/FB_PUBLIC_LOAD_DATA_\s*=\s*/);
+    if (!startMatch || startMatch.index === undefined) {
       continue;
     }
 
+    const arrayStart = source.indexOf("[", startMatch.index + startMatch[0].length);
+    if (arrayStart < 0) {
+      continue;
+    }
+
+    let depth = 0;
+    let inString: '"' | "'" | null = null;
+    let escaping = false;
+    let arrayEnd = -1;
+
+    for (let index = arrayStart; index < source.length; index += 1) {
+      const char = source[index];
+      if (!char) {
+        continue;
+      }
+
+      if (inString) {
+        if (escaping) {
+          escaping = false;
+          continue;
+        }
+
+        if (char === "\\") {
+          escaping = true;
+          continue;
+        }
+
+        if (char === inString) {
+          inString = null;
+        }
+        continue;
+      }
+
+      if (char === '"' || char === "'") {
+        inString = char;
+        continue;
+      }
+
+      if (char === "[") {
+        depth += 1;
+        continue;
+      }
+
+      if (char === "]") {
+        depth -= 1;
+        if (depth === 0) {
+          arrayEnd = index;
+          break;
+        }
+      }
+    }
+
+    if (arrayEnd < 0) {
+      continue;
+    }
+
+    const payload = source.slice(arrayStart, arrayEnd + 1);
+
     try {
-      const parsed = JSON.parse(match[1]);
+      const parsed = JSON.parse(payload);
       if (Array.isArray(parsed)) {
         return parsed;
       }
@@ -361,43 +419,21 @@ function getStructuredFormTitle(root: Document, fieldLabels: string[]): string |
   return null;
 }
 
-function getFormTitle(root: Document, fieldLabels: string[]): { title: string; debug: FormTitleDebug } {
+function getFormTitle(root: Document, fieldLabels: string[]): string {
   const documentTitle = normalizeFormTitleCandidate(root.title ?? "") || undefined;
   const metaTitle = normalizeFormTitleCandidate(root.querySelector<HTMLMetaElement>('meta[property="og:title"]')?.content?.trim() ?? "") || undefined;
   const structuredTitle = getStructuredFormTitle(root, fieldLabels);
   if (structuredTitle) {
-    return {
-      title: structuredTitle,
-      debug: {
-        titleSource: "fb_public_load_data",
-        documentTitle,
-        metaTitle,
-        structuredTitle,
-      },
-    };
+    return structuredTitle;
   }
 
   const directTitle = documentTitle ?? "";
   if (isUsableFormTitle(directTitle, fieldLabels)) {
-    return {
-      title: directTitle,
-      debug: {
-        titleSource: "document_title",
-        documentTitle,
-        metaTitle,
-      },
-    };
+    return directTitle;
   }
 
   if (isUsableFormTitle(metaTitle ?? "", fieldLabels)) {
-    return {
-      title: normalizeFormTitleCandidate(metaTitle ?? ""),
-      debug: {
-        titleSource: "meta_og_title",
-        documentTitle,
-        metaTitle,
-      },
-    };
+    return normalizeFormTitleCandidate(metaTitle ?? "");
   }
 
   const selectors = [
@@ -415,26 +451,12 @@ function getFormTitle(root: Document, fieldLabels: string[]): { title: string; d
     for (const candidate of candidates) {
       const text = rawTextContent(candidate);
       if (isUsableFormTitle(text, fieldLabels)) {
-        return {
-          title: normalizeFormTitleCandidate(text),
-          debug: {
-            titleSource: `selector:${selector}`,
-            documentTitle,
-            metaTitle,
-          },
-        };
+        return normalizeFormTitleCandidate(text);
       }
     }
   }
 
-  return {
-    title: "Untitled Google Form",
-    debug: {
-      titleSource: "fallback_untitled",
-      documentTitle,
-      metaTitle,
-    },
-  };
+  return "Untitled Google Form";
 }
 
 function sanitizeFieldSections(fields: DetectedField[], title: string): void {
@@ -470,12 +492,9 @@ function getVerifiedEmailOptionLabel(container: HTMLElement): string {
 }
 
 function uniqueFieldId(container: HTMLElement, label: string, index: number): string {
-  const explicitId =
-    container.querySelector<HTMLElement>("input, textarea, select")?.getAttribute("name") ??
-    container.querySelector<HTMLElement>("input, textarea, select")?.id ??
-    container.getAttribute("data-item-id");
-
-  return explicitId && explicitId.trim() ? explicitId.trim() : `${normalizeText(label).replace(/\s+/g, "_") || "field"}_${index}`;
+  const control = container.querySelector<HTMLElement>("input, textarea, select");
+  return control?.getAttribute("name")?.trim() || control?.id.trim() ||
+    container.getAttribute("data-item-id")?.trim() || `${normalizeText(label).replace(/\s+/g, "_") || "field"}_${index}`;
 }
 
 function extractOptionsFromRoleNodes(nodes: HTMLElement[]): string[] {
@@ -669,50 +688,6 @@ function buildChoiceOptions(nodes: HTMLElement[], container: HTMLElement, role: 
   return { options, otherOption };
 }
 
-function hasOnlyOwnEnumerableProperties(value: Record<string, unknown>): boolean {
-  for (const key in value) {
-    if (!Object.hasOwn(value, key)) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-function isStringArray(value: unknown): value is string[] {
-  if (!Array.isArray(value)) {
-    return false;
-  }
-
-  for (let index = 0; index < value.length; index += 1) {
-    if (!Object.hasOwn(value, index) || typeof value[index] !== "string") {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-function isGridValue(value: FieldValue): value is GridValue {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.hasOwn(value, "kind") &&
-    value.kind === "grid" &&
-    Object.hasOwn(value, "rows") &&
-    typeof value.rows === "object" &&
-    value.rows !== null &&
-    !Array.isArray(value.rows) &&
-    hasOnlyOwnEnumerableProperties(value.rows as Record<string, unknown>) &&
-    Object.values(value.rows).every(
-      (rowValue) =>
-        typeof rowValue === "string" ||
-        isStringArray(rowValue),
-    )
-  );
-}
-
 function getDirectGrid(root: HTMLElement): HTMLElement | null {
   const grid = root.querySelector<HTMLElement>('[role="grid"], .freebirdFormviewerComponentsQuestionGridRoot');
   return grid && isVisible(grid) ? grid : null;
@@ -879,20 +854,6 @@ function extractScaleBoundLabels(
   return {};
 }
 
-function isChoiceWithOtherValue(value: FieldValue): value is ChoiceWithOtherValue {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.hasOwn(value, "kind") &&
-    value.kind === "choice_with_other" &&
-    Object.hasOwn(value, "selected") &&
-    (typeof value.selected === "string" || isStringArray(value.selected)) &&
-    Object.hasOwn(value, "otherText") &&
-    typeof value.otherText === "string"
-  );
-}
-
 function detectField(container: HTMLElement, index: number): FieldDescriptor | null {
   const label = getQuestionLabel(container);
   if (!label) {
@@ -950,10 +911,11 @@ function detectField(container: HTMLElement, index: number): FieldDescriptor | n
 
     const { options, otherOption } = buildChoiceOptions(radioOptions, container, "radio");
     const helpText = getHelpText(container);
-    const numericScale = !otherOption && radioOptions.every((option) => {
-      const labelText = getChoiceLabel(option);
-      return !labelText || /^\d+$/.test(labelText);
-    });
+    const numericScale =
+      !otherOption &&
+      options.length > 0 &&
+      options.length === radioOptions.length &&
+      options.every((option) => /^\d+$/.test(option));
     const scaleBounds = numericScale ? extractScaleBoundLabels(container, label, options, helpText) : {};
     return {
       field: {
@@ -965,8 +927,7 @@ function detectField(container: HTMLElement, index: number): FieldDescriptor | n
         options,
         otherOption,
         helpText,
-        scaleLowLabel: scaleBounds.scaleLowLabel,
-        scaleHighLabel: scaleBounds.scaleHighLabel,
+        ...scaleBounds,
         sectionTitle: getSectionTitle(container),
       },
       container,
@@ -1116,7 +1077,7 @@ function detectField(container: HTMLElement, index: number): FieldDescriptor | n
 
   const popupDropdown = container.querySelector<HTMLElement>('[role="listbox"], [role="combobox"]');
   if (popupDropdown && isVisible(popupDropdown)) {
-    const options = getScopedPopupOptionNodes(popupDropdown, container)
+    const options = getPopupOptionNodes(popupDropdown, container)
       .map((option) => rawTextContent(option))
       .filter(Boolean);
 
@@ -1183,7 +1144,7 @@ function detectField(container: HTMLElement, index: number): FieldDescriptor | n
 export function scanFormDocument(root: Document, url = root.location.href): ScanResult {
   const descriptors = getQuestionContainers(root).map(detectField).filter((value): value is FieldDescriptor => Boolean(value));
   const fields = descriptors.map((descriptor) => descriptor.field);
-  const { title, debug } = getFormTitle(
+  const title = getFormTitle(
     root,
     fields.map((field) => field.label),
   );
@@ -1191,10 +1152,9 @@ export function scanFormDocument(root: Document, url = root.location.href): Scan
 
   return {
     title,
-    url,
+    url: cleanFormUrl(url) ?? url,
     formKey: createFormKey(url, title, fields.map((field) => field.label)),
     fields,
-    debug,
   };
 }
 
@@ -1211,6 +1171,10 @@ function setNativeInputValue(element: HTMLInputElement | HTMLTextAreaElement, va
   dispatchInputEvents(element);
 }
 
+function isDisabled(control: HTMLElement): boolean {
+  return Boolean(control.closest(':disabled, [aria-disabled="true"], [readonly], [aria-readonly="true"]'));
+}
+
 function fillTextField(control: HTMLElement, value: FieldValue): boolean {
   if (typeof value === "number" && !Number.isFinite(value)) {
     return false;
@@ -1221,8 +1185,19 @@ function fillTextField(control: HTMLElement, value: FieldValue): boolean {
   }
 
   if (control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) {
-    setNativeInputValue(control, String(value));
-    return true;
+    if (isDisabled(control)) {
+      return false;
+    }
+    const text = String(value);
+    if (control instanceof HTMLInputElement && control.type === "number") {
+      const probe = control.cloneNode(false) as HTMLInputElement;
+      probe.value = text;
+      if (!probe.value) {
+        return false;
+      }
+    }
+    setNativeInputValue(control, text);
+    return control.value === text.replace(/\r\n?/g, "\n");
   }
 
   return false;
@@ -1234,7 +1209,7 @@ function fillTimeField(container: HTMLElement, control: HTMLElement, value: stri
   }
 
   const compositeInputs = getVisibleTimeInputs(container);
-  if (!compositeInputs) {
+  if (!compositeInputs || Object.values(compositeInputs).some(isDisabled)) {
     return false;
   }
 
@@ -1255,7 +1230,7 @@ function fillDateField(container: HTMLElement, control: HTMLElement, value: stri
   }
 
   const compositeInputs = getVisibleDateInputs(container);
-  if (!compositeInputs) {
+  if (!compositeInputs || Object.values(compositeInputs).some(isDisabled)) {
     return false;
   }
 
@@ -1269,37 +1244,6 @@ function fillDateField(container: HTMLElement, control: HTMLElement, value: stri
   setNativeInputValue(compositeInputs.dayInput, String(Number(day)));
   setNativeInputValue(compositeInputs.yearInput, year);
   return true;
-}
-
-function isValidDateFillValue(value: string): boolean {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) {
-    return false;
-  }
-
-  const [, yearText, monthText, dayText] = match;
-  const year = Number(yearText);
-  const month = Number(monthText);
-  const day = Number(dayText);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return (
-    date.getUTCFullYear() === year &&
-    date.getUTCMonth() === month - 1 &&
-    date.getUTCDate() === day
-  );
-}
-
-function isValidTimeFillValue(value: string): boolean {
-  const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value);
-  if (!match) {
-    return false;
-  }
-
-  const [, hoursText, minutesText, secondsText] = match;
-  const hours = Number(hoursText);
-  const minutes = Number(minutesText);
-  const seconds = secondsText === undefined ? 0 : Number(secondsText);
-  return hours >= 0 && hours <= 23 && minutes >= 0 && minutes <= 59 && seconds >= 0 && seconds <= 59;
 }
 
 function isSelected(node: HTMLElement): boolean {
@@ -1361,7 +1305,7 @@ function selectRadioOption(container: HTMLElement, target: string): HTMLElement 
   const match =
     options.find((option) => optionEquals(getChoiceLabel(option), target)) ??
     (optionEquals(target, "Other") ? findAttachedOtherChoice(container, "radio") : null);
-  if (!match) {
+  if (!match || isDisabled(match)) {
     return null;
   }
 
@@ -1396,6 +1340,10 @@ function fillCheckboxGroup(container: HTMLElement, targetValues: string[]): bool
     return false;
   }
 
+  if (options.some(({ option, label }) => label && desired.has(label) !== isSelected(option) && isDisabled(option))) {
+    return false;
+  }
+
   for (const { option, label } of options) {
     if (!label) {
       continue;
@@ -1425,13 +1373,21 @@ function fillGridField(container: HTMLElement, field: DetectedField, value: Fiel
           const checkboxes = Array.from(row.querySelectorAll<HTMLElement>('[role="checkbox"]')).filter(isVisible);
           const controls = field.gridMode === "checkbox" ? checkboxes : radios;
           const label = extractGridRowLabel(row);
-          return controls.length > 0 && label ? { label, controls } : null;
+          const rowHeader = row.querySelector<HTMLElement>('[role="rowheader"]');
+          const id =
+            [
+              row.getAttribute("data-row-id"),
+              row.id,
+              rowHeader?.getAttribute("data-row-id"),
+              rowHeader?.id,
+            ].find((candidate) => typeof candidate === "string" && candidate.trim().length > 0) ?? null;
+          return controls.length > 0 && label ? { id, label, controls } : null;
         })
-        .filter((row): row is { label: string; controls: HTMLElement[] } => Boolean(row))
+        .filter((row): row is { id: string | null; label: string; controls: HTMLElement[] } => Boolean(row))
     : field.gridMode === "checkbox"
       ? Array.from(container.querySelectorAll<HTMLElement>('[role="checkbox"]'))
           .filter(isVisible)
-          .reduce<{ label: string; controls: HTMLElement[] }[]>((groups, control) => {
+          .reduce<{ id: string | null; label: string; controls: HTMLElement[] }[]>((groups, control) => {
             const parsed = parseFlattenedGridChoiceLabel(getChoiceLabel(control));
             if (!parsed) {
               return groups;
@@ -1439,7 +1395,7 @@ function fillGridField(container: HTMLElement, field: DetectedField, value: Fiel
 
             let group = groups.find((candidate) => optionEquals(candidate.label, parsed.row));
             if (!group) {
-              group = { label: parsed.row, controls: [] };
+              group = { id: null, label: parsed.row, controls: [] };
               groups.push(group);
             }
             group.controls.push(control);
@@ -1447,7 +1403,7 @@ function fillGridField(container: HTMLElement, field: DetectedField, value: Fiel
           }, [])
       : Array.from(container.querySelectorAll<HTMLElement>('[role="radio"]'))
           .filter(isVisible)
-          .reduce<{ label: string; controls: HTMLElement[] }[]>((groups, control) => {
+          .reduce<{ id: string | null; label: string; controls: HTMLElement[] }[]>((groups, control) => {
             const parsed = parseFlattenedGridChoiceLabel(getChoiceLabel(control));
             if (!parsed) {
               return groups;
@@ -1455,7 +1411,7 @@ function fillGridField(container: HTMLElement, field: DetectedField, value: Fiel
 
             let group = groups.find((candidate) => optionEquals(candidate.label, parsed.row));
             if (!group) {
-              group = { label: parsed.row, controls: [] };
+              group = { id: null, label: parsed.row, controls: [] };
               groups.push(group);
             }
             group.controls.push(control);
@@ -1466,15 +1422,21 @@ function fillGridField(container: HTMLElement, field: DetectedField, value: Fiel
     return false;
   }
 
-  let changedAny = false;
+  const normalizedColumnLabels = (field.options ?? []).map((column) => normalizeText(column));
+  const plans: Array<
+    | { mode: "radio"; row: { id: string | null; label: string; controls: HTMLElement[] }; targetIndex: number }
+    | { mode: "checkbox"; row: { id: string | null; label: string; controls: HTMLElement[] }; desired: Set<string> }
+  > = [];
 
   for (const [rowIndex, rowLabel] of field.gridRows.entries()) {
-    const row = dataRows[rowIndex];
+    const rowKey = field.gridRowIds?.[rowIndex] ?? rowLabel;
+    const row =
+      dataRows.find((candidate) => candidate.id !== null && candidate.id === rowKey) ??
+      dataRows.find((candidate) => optionEquals(candidate.label, rowLabel));
     if (!row) {
       return false;
     }
 
-    const rowKey = field.gridRowIds?.[rowIndex] ?? rowLabel;
     const rowValue = value.rows[rowKey] ?? value.rows[rowLabel];
     const columnLabels: string[] = field.options ?? [];
 
@@ -1482,9 +1444,13 @@ function fillGridField(container: HTMLElement, field: DetectedField, value: Fiel
       continue;
     }
 
+    if (row.controls.length !== columnLabels.length || row.controls.some(isDisabled)) {
+      return false;
+    }
+
     if (field.gridMode === "radio") {
       if (typeof rowValue !== "string") {
-        continue;
+        return false;
       }
 
       const targetIndex = columnLabels.findIndex((column) => optionEquals(column, rowValue));
@@ -1492,7 +1458,27 @@ function fillGridField(container: HTMLElement, field: DetectedField, value: Fiel
         return false;
       }
 
-      const target = row.controls[targetIndex]!;
+      plans.push({ mode: "radio", row, targetIndex });
+      continue;
+    }
+
+    const checkboxValues = typeof rowValue === "string" ? [rowValue] : rowValue;
+    if (!isStringArray(checkboxValues)) {
+      return false;
+    }
+
+    const desired = new Set(checkboxValues.map((item) => normalizeText(item)));
+    if (Array.from(desired).some((item) => !normalizedColumnLabels.includes(item))) {
+      return false;
+    }
+
+    plans.push({ mode: "checkbox", row, desired });
+  }
+
+  let changedAny = false;
+  for (const plan of plans) {
+    if (plan.mode === "radio") {
+      const target = plan.row.controls[plan.targetIndex]!;
       if (!isSelected(target)) {
         toggleRoleOption(target);
       }
@@ -1500,15 +1486,13 @@ function fillGridField(container: HTMLElement, field: DetectedField, value: Fiel
       continue;
     }
 
-    const desired = new Set(Array.isArray(rowValue) ? rowValue.map((item) => normalizeText(String(item))) : []);
-
-    for (const [index, control] of row.controls.entries()) {
-      const columnLabel = columnLabels[index];
+    for (const [index, control] of plan.row.controls.entries()) {
+      const columnLabel = field.options?.[index];
       if (!columnLabel) {
         continue;
       }
 
-      const shouldBeChecked = desired.has(normalizeText(columnLabel));
+      const shouldBeChecked = plan.desired.has(normalizeText(columnLabel));
       if (isSelected(control) !== shouldBeChecked) {
         toggleRoleOption(control);
       }
@@ -1530,8 +1514,7 @@ function fillChoiceAttachedText(
     return false;
   }
 
-  setNativeInputValue(control, text);
-  return true;
+  return fillTextField(control, text);
 }
 
 async function fillChoiceAttachedTextAsync(
@@ -1542,16 +1525,14 @@ async function fillChoiceAttachedTextAsync(
 ): Promise<boolean> {
   const directControl = (choiceNode ? findAttachedTextControl(choiceNode, role, container) : null) ?? findSingleBoundaryTextControl(container);
   if (directControl) {
-    setNativeInputValue(directControl, text);
-    return true;
+    return fillTextField(directControl, text);
   }
 
   for (let attempt = 0; attempt < POPUP_OPTION_RETRY_ATTEMPTS; attempt += 1) {
     await sleep(POPUP_OPTION_RETRY_DELAY_MS);
     const delayedControl = (choiceNode ? findAttachedTextControl(choiceNode, role, container) : null) ?? findSingleBoundaryTextControl(container);
     if (delayedControl) {
-      setNativeInputValue(delayedControl, text);
-      return true;
+      return fillTextField(delayedControl, text);
     }
   }
 
@@ -1740,32 +1721,22 @@ async function clearDropdownAsync(container: HTMLElement, control: HTMLElement):
   return clearDropdown(container, control);
 }
 
-function getScopedPopupOptionNodes(control: HTMLElement, container: HTMLElement): HTMLElement[] {
-  const popupId = control.getAttribute("aria-controls") ?? control.getAttribute("aria-owns");
-  const popupRoot = popupId ? document.getElementById(popupId) : null;
-  return Array.from((popupRoot ?? container).querySelectorAll<HTMLElement>('[role="option"]')).filter(isVisible);
-}
-
 function getPopupOptionNodes(control: HTMLElement, container: HTMLElement): HTMLElement[] {
-  const scopedOptions = getScopedPopupOptionNodes(control, container);
-  if (scopedOptions.length > 0) {
-    return scopedOptions;
-  }
-
-  const popupId = control.getAttribute("aria-controls") ?? control.getAttribute("aria-owns");
-  const popupRoot = popupId ? document.getElementById(popupId) : null;
-  const roots = [popupRoot, container, document.body, document.documentElement].filter((root): root is HTMLElement => Boolean(root));
-  const options: HTMLElement[] = [];
-
-  for (const root of roots) {
-    for (const option of Array.from(root.querySelectorAll<HTMLElement>('[role="option"]')).filter(isVisible)) {
-      if (!options.includes(option)) {
-        options.push(option);
-      }
+  // An empty or delayed menu must never fall back to options in another question.
+  const popupId = control.getAttribute("aria-controls") || control.getAttribute("aria-owns");
+  const doc = control.ownerDocument;
+  let popup = popupId ? doc.getElementById(popupId) : null;
+  if (!popup) {
+    const activeId = control.getAttribute("aria-activedescendant");
+    const active = activeId ? doc.getElementById(activeId) : null;
+    // Keyboard-only menus can render outside the question without aria-controls.
+    if (active?.matches('[role="option"]') && !container.contains(active)) {
+      popup = active.closest<HTMLElement>('[role="listbox"]') ?? active.parentElement;
+      if (popup === doc.body || popup === doc.documentElement) popup = null;
     }
   }
-
-  return options;
+  return Array.from((popup ?? container).querySelectorAll<HTMLElement>('[role="option"]'))
+    .filter((option) => isVisible(option) && !isDisabled(option));
 }
 
 function didPopupSelectionCommit(control: HTMLElement, option: HTMLElement, value: string): boolean {
@@ -1774,13 +1745,12 @@ function didPopupSelectionCommit(control: HTMLElement, option: HTMLElement, valu
   }
 
   const activeDescendantId = control.getAttribute("aria-activedescendant");
-  if (activeDescendantId && option.id && activeDescendantId === option.id) {
+  const isExpanded = control.getAttribute("aria-expanded") === "true";
+  if (activeDescendantId && option.id && activeDescendantId === option.id && !isExpanded) {
     return true;
   }
 
   const controlValueCandidates = [
-    rawTextContent(control),
-    control.getAttribute("aria-label") ?? "",
     control.getAttribute("aria-valuetext") ?? "",
     control.getAttribute("data-selected") ?? "",
     control.getAttribute("data-value") ?? "",
@@ -1794,7 +1764,10 @@ async function verifyPopupSelectionFromFreshOptions(
   container: HTMLElement,
   value: string,
 ): Promise<boolean> {
-  dispatchPointerMouseClickSequence(control);
+  const isExpanded = control.getAttribute("aria-expanded") === "true";
+  if (!isExpanded) {
+    dispatchPointerMouseClickSequence(control);
+  }
   await sleep(POPUP_KEYBOARD_STEP_DELAY_MS);
 
   const freshCandidates = getPopupOptionNodes(control, container);
@@ -1811,14 +1784,13 @@ async function verifyPopupSelectionFromFreshOptions(
   const activeDescendantId = control.getAttribute("aria-activedescendant");
   if (activeDescendantId) {
     const activeOption = document.getElementById(activeDescendantId);
-    if (activeOption && optionEquals(rawTextContent(activeOption), value)) {
+    const isExpanded = control.getAttribute("aria-expanded") === "true";
+    if (activeOption && optionEquals(rawTextContent(activeOption), value) && !isExpanded) {
       return true;
     }
   }
 
   const controlValueCandidates = [
-    rawTextContent(control),
-    control.getAttribute("aria-label") ?? "",
     control.getAttribute("aria-valuetext") ?? "",
     control.getAttribute("data-selected") ?? "",
     control.getAttribute("data-value") ?? "",
@@ -1873,7 +1845,7 @@ async function selectPopupOptionWithKeyboard(control: HTMLElement, candidates: H
   for (let step = 0; step <= candidates.length; step += 1) {
     const activeDescendantId = control.getAttribute("aria-activedescendant");
     const activeOption = activeDescendantId ? document.getElementById(activeDescendantId) as HTMLElement | null : null;
-    if (activeOption && optionEquals(rawTextContent(activeOption), value)) {
+    if (activeOption && candidates.includes(activeOption) && optionEquals(rawTextContent(activeOption), value)) {
       dispatchKeyboardSequence(control, "Enter");
       await sleep(POPUP_KEYBOARD_STEP_DELAY_MS);
       if (didPopupSelectionCommit(control, activeOption, value)) {
@@ -1941,7 +1913,7 @@ function getDuplicateLabelOrdinal(fields: DetectedField[] | undefined, target: D
 
   let ordinal = 0;
   for (const field of fields) {
-    if (field.normalizedLabel === target.normalizedLabel) {
+    if (field.normalizedLabel === target.normalizedLabel && field.type === target.type) {
       if (field.id === target.id) {
         return ordinal;
       }
@@ -1952,59 +1924,123 @@ function getDuplicateLabelOrdinal(fields: DetectedField[] | undefined, target: D
   return 0;
 }
 
-function findDescriptorByField(root: Document, field: DetectedField, referenceFields?: DetectedField[]): FieldDescriptor | null {
-  const descriptors = getQuestionContainers(root).map(detectField).filter((value): value is FieldDescriptor => Boolean(value));
+function findByIdentity(descriptors: FieldDescriptor[], field: DetectedField, referenceFields: DetectedField[]): FieldDescriptor | null {
   const referenceIdentity = buildFieldIdentity(field);
-
-  const exactIdMatch = descriptors.find((descriptor) => descriptor.field.id === field.id);
-  if (exactIdMatch) {
-    return exactIdMatch;
-  }
 
   let bestMatch: FieldDescriptor | null = null;
   let bestScore = -1;
+  let tied = false;
 
   for (const descriptor of descriptors) {
     const score = fieldIdentityScore(buildFieldIdentity(descriptor.field), referenceIdentity);
     if (score > bestScore) {
       bestMatch = descriptor;
       bestScore = score;
+      tied = false;
+    } else if (score === bestScore) {
+      tied = true;
     }
   }
 
-  if (bestScore === 2) {
+  if (bestScore === 2 || tied) {
     const sameLabelDescriptors = descriptors.filter(
       (descriptor) =>
         descriptor.field.normalizedLabel === referenceIdentity.normalizedLabel &&
         descriptor.field.type === referenceIdentity.type,
     );
     const ordinal = getDuplicateLabelOrdinal(referenceFields, field);
-    return sameLabelDescriptors[ordinal] ?? bestMatch;
+    const referenceCount = referenceFields.filter(
+      (candidate) => candidate.normalizedLabel === field.normalizedLabel && candidate.type === field.type,
+    ).length;
+    if (sameLabelDescriptors.length !== referenceCount) return null;
+    const target = sameLabelDescriptors[ordinal];
+    return target && fieldIdentityScore(buildFieldIdentity(target.field), referenceIdentity) === bestScore ? target : null;
   }
 
   return bestScore >= 2 ? bestMatch : null;
+}
+
+// Index question containers once per fill. Re-read only the target question before
+// writing, because earlier answers can change the remaining controls.
+function createFieldResolver(root: Document, fields: DetectedField[] = []) {
+  const references = new Map(fields.map((field) => [field.id, field]));
+  const used = new Set<HTMLElement>();
+
+  function indexQuestions() {
+    const containers = getQuestionContainers(root);
+    const byId = new Map<string, number>();
+    const byLabel = new Map<string, number[]>();
+    containers.forEach((container, index) => {
+      const label = getQuestionLabel(container);
+      const id = uniqueFieldId(container, label, index);
+      const normalized = normalizeText(label);
+      const positions = byLabel.get(normalized) ?? [];
+      positions.push(index);
+      byLabel.set(normalized, positions);
+      byId.set(id, byId.has(id) ? -1 : index);
+    });
+    return { containers, byId, byLabel };
+  }
+
+  let index = indexQuestions();
+  return (id: string) => {
+    const referenceField = references.get(id);
+    if (!referenceField) {
+      return null;
+    }
+
+    let position = index.byId.get(referenceField.id);
+    if (position !== undefined && position >= 0 && !index.containers[position].isConnected) {
+      index = indexQuestions();
+      position = index.byId.get(referenceField.id);
+    }
+    if (position === -1) {
+      return null;
+    }
+    const descriptor = position === undefined
+      ? findByIdentity(
+          (index.byLabel.get(referenceField.normalizedLabel) ?? [])
+            .map((i) => detectField(index.containers[i], i))
+            .filter((item): item is FieldDescriptor => !!item),
+          referenceField,
+          fields,
+        )
+      : detectField(index.containers[position], position);
+    if (
+      !descriptor || !descriptor.container.isConnected || !isVisible(descriptor.container) ||
+      used.has(descriptor.container) || isDisabled(descriptor.container) ||
+      (descriptor.type === "dropdown" && isDisabled(descriptor.control)) ||
+      descriptor.type !== referenceField.type || descriptor.field.normalizedLabel !== referenceField.normalizedLabel ||
+      (position !== undefined && descriptor.field.id !== referenceField.id)
+    ) {
+      return null;
+    }
+    // Grid answers are applied by column index. Never use stale column order.
+    if (descriptor.type === "grid" && (
+      descriptor.field.gridMode !== referenceField.gridMode ||
+      descriptor.field.options?.length !== referenceField.options?.length ||
+      descriptor.field.options?.some((label, i) => label !== referenceField.options?.[i])
+    )) {
+      return null;
+    }
+    used.add(descriptor.container);
+    return { descriptor, referenceField };
+  };
 }
 
 export function fillFormDocument(root: Document, request: FillRequest): FillResult {
   const filledFieldIds: string[] = [];
   const skippedFieldIds: string[] = [];
 
+  const resolveField = createFieldResolver(root, request.fields);
   for (const [fieldId, value] of Object.entries(request.values)) {
-    const referenceField =
-      request.fields?.find((field) => field.id === fieldId) ??
-      request.fields?.find((field) => field.normalizedLabel === normalizeText(fieldId));
-
-    if (!referenceField) {
+    const match = resolveField(fieldId);
+    if (!match) {
       skippedFieldIds.push(fieldId);
       continue;
     }
 
-    const descriptor = findDescriptorByField(root, referenceField, request.fields);
-    if (!descriptor || !isVisible(descriptor.container)) {
-      skippedFieldIds.push(fieldId);
-      continue;
-    }
-
+    const { descriptor, referenceField } = match;
     let success = false;
 
     switch (descriptor.type) {
@@ -2013,10 +2049,10 @@ export function fillFormDocument(root: Document, request: FillRequest): FillResu
         success = fillTextField(descriptor.control, value);
         break;
       case "date":
-        success = typeof value === "string" && isValidDateFillValue(value) ? fillDateField(descriptor.container, descriptor.control, value) : false;
+        success = typeof value === "string" && isValidDateValue(value) ? fillDateField(descriptor.container, descriptor.control, value) : false;
         break;
       case "time":
-        success = typeof value === "string" && isValidTimeFillValue(value) ? fillTimeField(descriptor.container, descriptor.control, value) : false;
+        success = typeof value === "string" && isValidTimeValue(value) ? fillTimeField(descriptor.container, descriptor.control, value) : false;
         break;
       case "radio":
       case "scale":
@@ -2103,22 +2139,15 @@ export async function fillFormDocumentAsync(root: Document, request: FillRequest
   const filledFieldIds: string[] = [];
   const skippedFieldIds: string[] = [];
 
+  const resolveField = createFieldResolver(root, request.fields);
   for (const [fieldId, value] of Object.entries(request.values)) {
-    const referenceField =
-      request.fields?.find((field) => field.id === fieldId) ??
-      request.fields?.find((field) => field.normalizedLabel === normalizeText(fieldId));
-
-    if (!referenceField) {
+    const match = resolveField(fieldId);
+    if (!match) {
       skippedFieldIds.push(fieldId);
       continue;
     }
 
-    const descriptor = findDescriptorByField(root, referenceField, request.fields);
-    if (!descriptor || !isVisible(descriptor.container)) {
-      skippedFieldIds.push(fieldId);
-      continue;
-    }
-
+    const { descriptor, referenceField } = match;
     let success = false;
 
     switch (descriptor.type) {
@@ -2127,10 +2156,10 @@ export async function fillFormDocumentAsync(root: Document, request: FillRequest
         success = fillTextField(descriptor.control, value);
         break;
       case "date":
-        success = typeof value === "string" && isValidDateFillValue(value) ? fillDateField(descriptor.container, descriptor.control, value) : false;
+        success = typeof value === "string" && isValidDateValue(value) ? fillDateField(descriptor.container, descriptor.control, value) : false;
         break;
       case "time":
-        success = typeof value === "string" && isValidTimeFillValue(value) ? fillTimeField(descriptor.container, descriptor.control, value) : false;
+        success = typeof value === "string" && isValidTimeValue(value) ? fillTimeField(descriptor.container, descriptor.control, value) : false;
         break;
       case "radio":
       case "scale":

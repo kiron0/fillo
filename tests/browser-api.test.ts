@@ -1,4 +1,5 @@
 import {
+  addRuntimeMessageListener,
   hasBrowserRuntime,
   runtimeManifestVersion,
   runtimeOpenOptionsPage,
@@ -40,6 +41,37 @@ describe("browser-api", () => {
     expect(hasBrowserRuntime()).toBe(true);
   });
 
+  it("treats runtime as available when browser runtime is malformed but chrome runtime is valid", () => {
+    vi.stubGlobal("browser", {
+      runtime: "broken",
+    });
+    vi.stubGlobal("chrome", {
+      runtime: {},
+    });
+
+    expect(hasBrowserRuntime()).toBe(true);
+  });
+
+  it("falls back to chrome.onMessage listener when browser runtime is present but incomplete", () => {
+    const addListener = vi.fn();
+    vi.stubGlobal("browser", {
+      runtime: {},
+    });
+    vi.stubGlobal("chrome", {
+      runtime: {
+        onMessage: {
+          addListener,
+        },
+      },
+    });
+
+    const listener = vi.fn();
+    addRuntimeMessageListener(listener);
+
+    expect(addListener).toHaveBeenCalledTimes(1);
+    expect(addListener).toHaveBeenCalledWith(listener);
+  });
+
   it("rejects runtimeOpenOptionsPage when chrome.runtime exists without openOptionsPage", async () => {
     vi.stubGlobal("chrome", {
       runtime: {},
@@ -56,6 +88,33 @@ describe("browser-api", () => {
     });
 
     await expect(runtimeSendMessage({ type: "PING" })).resolves.toEqual({ ok: true });
+  });
+
+  it("rejects runtimeSendMessage when browser.runtime.sendMessage throws synchronously", async () => {
+    vi.stubGlobal("browser", {
+      runtime: {
+        sendMessage() {
+          throw new Error("boom");
+        },
+      },
+    });
+
+    await expect(runtimeSendMessage({ type: "PING" })).rejects.toThrow("boom");
+  });
+
+  it("falls back to chrome.runtime.sendMessage when browser.runtime is present but incomplete", async () => {
+    vi.stubGlobal("browser", {
+      runtime: {},
+    });
+    vi.stubGlobal("chrome", {
+      runtime: {
+        sendMessage(_message: unknown, callback: (response: unknown) => void) {
+          callback({ ok: true, source: "chrome" });
+        },
+      },
+    });
+
+    await expect(runtimeSendMessage({ type: "PING" })).resolves.toEqual({ ok: true, source: "chrome" });
   });
 
   it("rejects runtimeSendMessage when chrome.runtime.sendMessage throws synchronously", async () => {
@@ -80,6 +139,40 @@ describe("browser-api", () => {
     });
 
     expect(runtimeManifestVersion()).toBeNull();
+  });
+
+  it("falls back to chrome.runtime.getManifest when browser runtime is present but incomplete", () => {
+    vi.stubGlobal("browser", {
+      runtime: {},
+    });
+    vi.stubGlobal("chrome", {
+      runtime: {
+        getManifest() {
+          return { version: "1.2.3" };
+        },
+      },
+    });
+
+    expect(runtimeManifestVersion()).toBe("1.2.3");
+  });
+
+  it("falls back to chrome.runtime.getManifest when browser.getManifest throws", () => {
+    vi.stubGlobal("browser", {
+      runtime: {
+        getManifest() {
+          throw new Error("browser manifest failed");
+        },
+      },
+    });
+    vi.stubGlobal("chrome", {
+      runtime: {
+        getManifest() {
+          return { version: "2.0.0" };
+        },
+      },
+    });
+
+    expect(runtimeManifestVersion()).toBe("2.0.0");
   });
 
   it("returns null when chrome.runtime.getManifest().version is not a string", () => {
@@ -116,6 +209,19 @@ describe("browser-api", () => {
     });
 
     await expect(tabsQuery({ active: true })).resolves.toEqual([{ id: 1, active: true }]);
+  });
+
+  it("rejects tabsQuery when browser.tabs.query throws synchronously", async () => {
+    vi.stubGlobal("browser", {
+      runtime: {},
+      tabs: {
+        query() {
+          throw new Error("boom");
+        },
+      },
+    });
+
+    await expect(tabsQuery({ active: true })).rejects.toThrow("boom");
   });
 
   it("rejects tabsQuery when chrome.tabs exists without query", async () => {
@@ -215,6 +321,42 @@ describe("browser-api", () => {
       storage: {
         local: {
           get: vi.fn().mockResolvedValue({ profiles: [] }),
+        },
+      },
+    });
+
+    await expect(storageGet(["profiles"])).resolves.toEqual({ profiles: [] });
+  });
+
+  it("rejects storageGet when browser.storage.local.get throws synchronously", async () => {
+    vi.stubGlobal("browser", {
+      runtime: {},
+      storage: {
+        local: {
+          get() {
+            throw new Error("boom");
+          },
+        },
+      },
+    });
+
+    await expect(storageGet(["profiles"])).rejects.toThrow("boom");
+  });
+
+  it("falls back to chrome.storage.local.get when browser storage is present but incomplete", async () => {
+    vi.stubGlobal("browser", {
+      runtime: {},
+      storage: {
+        local: {},
+      },
+    });
+    vi.stubGlobal("chrome", {
+      runtime: {},
+      storage: {
+        local: {
+          get(_keys: string[], callback: (result: Record<string, unknown>) => void) {
+            callback({ profiles: [] });
+          },
         },
       },
     });

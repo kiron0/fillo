@@ -206,6 +206,69 @@ describe("content main", () => {
     });
   });
 
+  it("rejects fill messages with malformed fields metadata before filling", async () => {
+    const listener = await loadContentMainWithChrome();
+    const sendResponse = vi.fn();
+
+    expect(
+      listener(
+        {
+          type: "FILL_FORM",
+          payload: {
+            formKey: "form-1",
+            values: {
+              "field-1": "Toufiq Hasan",
+            },
+            fields: [{ id: "field-1", label: "Name", type: "text" }],
+          },
+        } as unknown as ContentRequest,
+        {},
+        sendResponse,
+      ),
+    ).toBe(false);
+
+    expect(sendResponse).toHaveBeenCalledWith({
+      ok: false,
+      error: "Malformed content-script message",
+    });
+  });
+
+  it("rejects fill messages with inherited fields entries before filling", async () => {
+    const listener = await loadContentMainWithChrome();
+    const sendResponse = vi.fn();
+    const inheritedFields = Object.create([
+      {
+        id: "field-1",
+        label: "Name",
+        normalizedLabel: "name",
+        type: "text",
+        required: false,
+      },
+    ]);
+
+    expect(
+      listener(
+        {
+          type: "FILL_FORM",
+          payload: {
+            formKey: "form-1",
+            values: {
+              "field-1": "Toufiq Hasan",
+            },
+            fields: inheritedFields,
+          },
+        } as unknown as ContentRequest,
+        {},
+        sendResponse,
+      ),
+    ).toBe(false);
+
+    expect(sendResponse).toHaveBeenCalledWith({
+      ok: false,
+      error: "Malformed content-script message",
+    });
+  });
+
   it("rejects fill messages with inherited value payload fields before filling", async () => {
     const listener = await loadContentMainWithChrome();
     const sendResponse = vi.fn();

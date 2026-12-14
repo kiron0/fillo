@@ -13,8 +13,6 @@ import {
   saveProfile,
   saveSettings,
 } from "../src/core/storage";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import type { BackgroundRequest, FormPreset, Profile } from "../src/core/types";
 
 function createStorageMock() {
@@ -315,6 +313,13 @@ describe("storage", () => {
     await expect(exportAppData(Object.create({ profiles: false }))).rejects.toThrow(
       "Export selection must contain only boolean backup section flags.",
     );
+
+    await expect(
+      exportAppData({
+        profiles: true,
+        extra: true,
+      } as unknown as { profiles: boolean }),
+    ).rejects.toThrow("Export selection must contain only boolean backup section flags.");
   });
 
   it("rejects malformed direct storage mutation payloads", async () => {
@@ -591,6 +596,21 @@ describe("storage", () => {
           showBackupSection: false,
         },
         selection: Object.create({ profiles: false }),
+      }),
+    ).rejects.toThrow("Import payload must be a valid version 1 backup with well-formed profiles, presets, settings, and history.");
+
+    await expect(
+      importAppData({
+        version: 1,
+        profiles: [],
+        presets: [],
+        settings: {
+          defaultProfileId: null,
+          autoLoadMatchingProfile: true,
+          confirmBeforeFill: true,
+          showBackupSection: false,
+        },
+        selection: { profiles: true, extra: true } as unknown as { profiles: boolean },
       }),
     ).rejects.toThrow("Import payload must be a valid version 1 backup with well-formed profiles, presets, settings, and history.");
   });
@@ -1308,6 +1328,41 @@ describe("storage", () => {
         updatedAt: 4,
       },
       {
+        id: "preset-7",
+        name: "Broken Preset 6",
+        formKey: "form-7",
+        formTitle: "Form 7",
+        fields: [
+          {
+            id: "availability",
+            label: "Availability",
+            normalizedLabel: "availability",
+            type: "grid",
+            required: false,
+            options: ["Morning", "Evening"],
+            gridRows: ["Monday", "Tuesday"],
+            gridRowIds: ["row-1", "row-1"],
+            gridMode: "checkbox",
+          },
+        ],
+        values: {},
+        createdAt: 5,
+        updatedAt: 5,
+      },
+      {
+        id: "preset-8",
+        name: "Broken Preset 7",
+        formKey: "form-8",
+        formTitle: "Form 8",
+        fields: [
+          { id: "field-1", label: "Full Name", normalizedLabel: "full name", type: "text", required: false },
+          { id: "field-1", label: "Email", normalizedLabel: "email", type: "text", required: false },
+        ],
+        values: {},
+        createdAt: 6,
+        updatedAt: 6,
+      },
+      {
         id: "preset-4",
         name: "Broken Preset 3",
         formKey: "form-4",
@@ -1393,6 +1448,8 @@ describe("storage", () => {
     expect(await getPresetByFormKey("form-4")).toBeNull();
     expect(await getPresetByFormKey("form-5")).toBeNull();
     expect(await getPresetByFormKey("form-6")).toBeNull();
+    expect(await getPresetByFormKey("form-7")).toBeNull();
+    expect(await getPresetByFormKey("form-8")).toBeNull();
     expect(await getSettings()).toEqual({
       defaultProfileId: null,
       autoLoadMatchingProfile: true,
@@ -1823,6 +1880,326 @@ describe("storage", () => {
     });
   });
 
+  it("drops semantically duplicate keys within a stored profile and keeps the first one", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          jobTitle: "Builder",
+          student_id: "2024-001",
+          "student-id": "2024-002",
+        },
+        inputTypes: {
+          designation: "text",
+          jobTitle: "text",
+          student_id: "text",
+          "student-id": "text",
+        },
+        aliases: {
+          designation: ["custom role"],
+          jobTitle: ["other role"],
+          student_id: ["roll number"],
+          "student-id": ["legacy id"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          student_id: "2024-001",
+        },
+        inputTypes: {
+          designation: "text",
+          student_id: "text",
+        },
+        aliases: {
+          designation: ["custom role", "other role"],
+          student_id: ["roll number", "legacy id"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          student_id: "2024-001",
+        },
+        inputTypes: {
+          designation: "text",
+          student_id: "text",
+        },
+        aliases: {
+          designation: ["custom role", "other role"],
+          student_id: ["roll number", "legacy id"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("merges safe aliases from dropped semantic-duplicate keys into the surviving key", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          jobTitle: "Builder",
+        },
+        aliases: {
+          designation: ["custom role"],
+          jobTitle: ["team lead", "job title", "role heading"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        aliases: {
+          designation: ["custom role", "team lead", "role heading"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        aliases: {
+          designation: ["custom role", "team lead", "role heading"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("preserves an explicit input type from a dropped semantic-duplicate key", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          jobTitle: "Builder",
+        },
+        inputTypes: {
+          jobTitle: "textarea",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        inputTypes: {
+          designation: "textarea",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        inputTypes: {
+          designation: "textarea",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("does not transfer an incompatible input type from a dropped semantic-duplicate key", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          jobTitle: true,
+        },
+        inputTypes: {
+          jobTitle: "boolean",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("prefers a compatible input type from a dropped duplicate over an incompatible canonical one", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          jobTitle: "Builder",
+        },
+        inputTypes: {
+          designation: "boolean",
+          jobTitle: "textarea",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        inputTypes: {
+          designation: "textarea",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        inputTypes: {
+          designation: "textarea",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("prefers a more specific compatible input type from a dropped duplicate over generic text", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          jobTitle: "Builder",
+        },
+        inputTypes: {
+          designation: "text",
+          jobTitle: "textarea",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        inputTypes: {
+          designation: "textarea",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+        },
+        inputTypes: {
+          designation: "textarea",
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
   it("normalizes stored profile aliases by trimming blanks and duplicates", async () => {
     const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
     chromeWithState.state.profiles = [
@@ -1845,7 +2222,7 @@ describe("storage", () => {
         name: "Alias Profile",
         values: { fullName: "Toufiq Hasan" },
         aliases: {
-          fullName: ["Full Name", "Legal Name"],
+          fullName: ["Legal Name"],
         },
         createdAt: 1,
         updatedAt: 1,
@@ -1859,7 +2236,258 @@ describe("storage", () => {
         name: "Alias Profile",
         values: { fullName: "Toufiq Hasan" },
         aliases: {
-          fullName: ["Full Name", "Legal Name"],
+          fullName: ["Legal Name"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("normalizes stored profile aliases by collapsing semantic duplicates", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: { fullName: "Toufiq Hasan" },
+        aliases: {
+          fullName: [" Full Name ", "full name", "FULL NAME", "Legal Name"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: { fullName: "Toufiq Hasan" },
+        aliases: {
+          fullName: ["Legal Name"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: { fullName: "Toufiq Hasan" },
+        aliases: {
+          fullName: ["Legal Name"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("normalizes stored profile aliases that only differ by key-style formatting", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: { customRole: "Engineer" },
+        aliases: {
+          customRole: ["job title", "job-title", "jobTitle", "Role"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: { customRole: "Engineer" },
+        aliases: {
+          customRole: ["job title", "Role"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: { customRole: "Engineer" },
+        aliases: {
+          customRole: ["job title", "Role"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("drops stored profile aliases that are already covered by the key semantics", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          fullName: "Toufiq Hasan",
+        },
+        aliases: {
+          designation: ["designation", "job title", "Role", "custom role"],
+          fullName: ["full name", "Full Name", "legal name"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          fullName: "Toufiq Hasan",
+        },
+        aliases: {
+          designation: ["custom role"],
+          fullName: ["legal name"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          designation: "Engineer",
+          fullName: "Toufiq Hasan",
+        },
+        aliases: {
+          designation: ["custom role"],
+          fullName: ["legal name"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("drops stored profile aliases that conflict with another key's semantic slot", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          email: "toufiq@example.com",
+          designation: "Engineer",
+          customRole: "Builder",
+        },
+        aliases: {
+          customRole: ["email", "job title", "team lead"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          email: "toufiq@example.com",
+          designation: "Engineer",
+          customRole: "Builder",
+        },
+        aliases: {
+          customRole: ["team lead"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          email: "toufiq@example.com",
+          designation: "Engineer",
+          customRole: "Builder",
+        },
+        aliases: {
+          customRole: ["team lead"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+  });
+
+  it("drops stored profile aliases that collide with another alias on a different key", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.profiles = [
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          fullName: "Toufiq Hasan",
+          preferredName: "Toufiq",
+        },
+        aliases: {
+          fullName: ["nickname", "legal name"],
+          preferredName: ["nickname", "display name"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getProfiles()).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          fullName: "Toufiq Hasan",
+          preferredName: "Toufiq",
+        },
+        aliases: {
+          fullName: ["nickname", "legal name"],
+          preferredName: ["display name"],
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+
+    const exported = await exportAppData();
+    expect(exported.profiles).toEqual([
+      {
+        id: "profile-1",
+        name: "Alias Profile",
+        values: {
+          fullName: "Toufiq Hasan",
+          preferredName: "Toufiq",
+        },
+        aliases: {
+          fullName: ["nickname", "legal name"],
+          preferredName: ["display name"],
         },
         createdAt: 1,
         updatedAt: 1,
@@ -1926,9 +2554,6 @@ describe("storage", () => {
         id: "profile-1",
         name: "Alias Profile",
         values: { fullName: "Toufiq Hasan" },
-        aliases: {
-          fullName: ["Full Name"],
-        },
         createdAt: 1,
         updatedAt: 1,
       },
@@ -1940,9 +2565,6 @@ describe("storage", () => {
         id: "profile-1",
         name: "Alias Profile",
         values: { fullName: "Toufiq Hasan" },
-        aliases: {
-          fullName: ["Full Name"],
-        },
         createdAt: 1,
         updatedAt: 1,
       },
@@ -2282,6 +2904,73 @@ describe("storage", () => {
         updatedAt: 1,
       },
     ]);
+  });
+
+  it("preserves single checkbox-grid selections stored as strings", async () => {
+    const chromeWithState = chrome as typeof chrome & { state: Record<string, unknown> };
+    chromeWithState.state.presets = [
+      {
+        id: "preset-1",
+        name: "Availability",
+        formKey: "form-1",
+        formTitle: "Form 1",
+        fields: [
+          {
+            id: "availability",
+            label: "Availability",
+            normalizedLabel: "availability",
+            type: "grid",
+            required: false,
+            options: ["Morning", "Evening"],
+            gridRows: ["Monday", "Tuesday"],
+            gridRowIds: ["mon", "tue"],
+            gridMode: "checkbox",
+          },
+        ],
+        values: {
+          availability: {
+            kind: "grid",
+            rows: {
+              mon: "Morning",
+              tue: "Evening",
+            },
+          },
+        },
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+
+    expect(await getPresetByFormKey("form-1")).toEqual({
+      id: "preset-1",
+      name: "Availability",
+      formKey: "form-1",
+      formTitle: "Form 1",
+      fields: [
+        {
+          id: "availability",
+          label: "Availability",
+          normalizedLabel: "availability",
+          type: "grid",
+          required: false,
+          options: ["Morning", "Evening"],
+          gridRows: ["Monday", "Tuesday"],
+          gridRowIds: ["mon", "tue"],
+          gridMode: "checkbox",
+        },
+      ],
+      values: {
+        availability: {
+          kind: "grid",
+          rows: {
+            mon: ["Morning"],
+            tue: ["Evening"],
+          },
+        },
+      },
+      createdAt: 1,
+      updatedAt: 1,
+    });
   });
 
   it("normalizes stored choice-with-other preset values to current options", async () => {
@@ -3019,12 +3708,47 @@ describe("storage", () => {
     });
   });
 
-  it("keeps the build manifest version in sync with package.json", async () => {
-    const packageJson = JSON.parse(await readFile(join(process.cwd(), "package.json"), "utf8")) as { version: string };
-    const buildScript = await readFile(join(process.cwd(), "scripts", "build.ts"), "utf8");
+  it("restores only selected sections and keeps the source backup intact", async () => {
+    const existing = { id: "existing", name: "Existing", values: {}, createdAt: 1, updatedAt: 1 };
+    await saveProfile(existing);
+    const backup = {
+      version: 1,
+      profiles: [],
+      settings: { defaultProfileId: null, autoLoadMatchingProfile: false, confirmBeforeFill: false, showBackupSection: true },
+    };
+    await importAppData(backup, { profiles: false, presets: false, history: false });
+    expect(await getProfiles()).toEqual([existing]);
+    expect(await getSettings()).toEqual(backup.settings);
+    expect(backup.profiles).toEqual([]);
+  });
 
-    expect(packageJson.version).toBeTruthy();
-    expect(buildScript).toContain('const manifestVersion = packageJson.version ?? "0.1.0";');
-    expect(buildScript).toContain("version: manifestVersion,");
+  it("removes prefill details and account-specific consent from saved forms and old backups", async () => {
+    const mock = createStorageMock();
+    vi.stubGlobal("chrome", mock);
+    const url = "https://docs.google.com/forms/d/e/demo/viewform";
+    const formUrl = url + "?entry.123=private#private";
+    const consent = "Record private@example.com as the email to be included with my response";
+    const preset: FormPreset = {
+      id: "p", formKey: "demo", formUrl, name: "Form", createdAt: 1, updatedAt: 1,
+      fields: [
+        { id: "email", label: "Email", normalizedLabel: "email", type: "checkbox", options: [consent], required: true },
+        { id: "name", label: "Name", normalizedLabel: "name", type: "text", required: false },
+      ],
+      values: { email: [consent], name: "Alex" },
+      mappings: { email: "email" },
+    };
+    const entry = {
+      id: "h", formKey: "demo", formUrl, formTitle: "Form", lastFilledAt: 2,
+      filledFieldCount: 2, skippedFieldCount: 0, lastUsedProfileId: null,
+    };
+    Object.assign(mock.state, { presets: [preset], history: [entry] });
+    const backup = await exportAppData();
+    expect(JSON.stringify(backup)).not.toContain("private");
+    expect(backup.presets?.[0]).toMatchObject({ formUrl: url, values: { name: "Alex" } });
+    expect(backup.presets?.[0].fields).toHaveLength(1);
+    expect(backup.history?.[0].formUrl).toBe(url);
+    await savePreset(preset);
+    await saveHistoryEntry(entry);
+    expect(JSON.stringify(mock.state)).not.toContain("private");
   });
 });

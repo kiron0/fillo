@@ -19,12 +19,7 @@ const staticFiles = [
   ["public/fonts/OFL.txt", "fonts/OFL.txt"],
 ] as const;
 
-const runtimeEntrypoints = [
-  ["background", "main.js", "index.js"],
-  ["content", "main.js", "index.js"],
-  ["popup", "main.js", "index.js"],
-  ["options", "main.js", "index.js"],
-] as const;
+const development = process.argv.includes("--development");
 
 const entrypoints = [
   "src/features/background/main.ts",
@@ -49,7 +44,6 @@ const manifest = {
     128: "icons/icon-128.png",
   },
   permissions: ["storage", "activeTab", "scripting"],
-  host_permissions: ["https://docs.google.com/forms/*", "https://forms.gle/*"],
   action: {
     default_title: "Fillo",
     default_popup: "popup.html",
@@ -60,13 +54,6 @@ const manifest = {
     },
   },
   options_page: "options.html",
-  content_scripts: [
-    {
-      matches: ["https://docs.google.com/forms/*"],
-      js: ["content/index.js"],
-      run_at: "document_idle",
-    },
-  ],
 };
 
 const browserManifest =
@@ -77,15 +64,12 @@ const browserManifest =
           scripts: ["background/index.js"],
           type: "module",
         },
-        ...(firefoxExtensionId
-          ? {
-              browser_specific_settings: {
-                gecko: {
-                  id: firefoxExtensionId,
-                },
-              },
-            }
-          : {}),
+        browser_specific_settings: {
+          gecko: {
+            ...(firefoxExtensionId ? { id: firefoxExtensionId } : {}),
+            data_collection_permissions: { required: ["none"] },
+          },
+        },
       }
     : {
         ...manifest,
@@ -103,9 +87,9 @@ const buildResult = await Bun.build({
   outdir: distDir,
   target: "browser",
   format: "esm",
-  naming: "[dir]/[name].[ext]",
-  sourcemap: "linked",
-  minify: false,
+  naming: "[dir]/index.[ext]",
+  sourcemap: development ? "linked" : "none",
+  minify: !development,
 });
 
 if (!buildResult.success) {
@@ -119,20 +103,6 @@ for (const [from, to] of staticFiles) {
   const destination = join(distDir, to);
   await mkdir(dirname(destination), { recursive: true });
   await copyFile(join(root, from), destination);
-}
-
-for (const [folder, sourceName, targetName] of runtimeEntrypoints) {
-  const sourcePath = join(distDir, folder, sourceName);
-  const targetPath = join(distDir, folder, targetName);
-  const bundledCode = await readFile(sourcePath, "utf8");
-  await writeFile(targetPath, bundledCode.replace(/sourceMappingURL=main\.js\.map/g, "sourceMappingURL=index.js.map"), "utf8");
-
-  const sourceMapPath = join(distDir, folder, `${sourceName}.map`);
-  const targetMapPath = join(distDir, folder, `${targetName}.map`);
-  const sourceMap = await readFile(sourceMapPath, "utf8");
-  await writeFile(targetMapPath, sourceMap, "utf8");
-  await rm(sourcePath, { force: true });
-  await rm(sourceMapPath, { force: true });
 }
 
 await writeFile(join(distDir, "manifest.json"), JSON.stringify(browserManifest, null, 2), "utf8");

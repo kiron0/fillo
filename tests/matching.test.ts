@@ -287,4 +287,51 @@ describe("matching", () => {
 
     expect(ranked.map((entry) => entry.profile.id)).toEqual(["profile-2"]);
   });
+
+  it("keeps built-in semantic aliases working for profile keys with different casing", () => {
+    const jobTitleField: DetectedField = {
+      id: "job-title",
+      label: "Job Title",
+      normalizedLabel: "job title",
+      type: "text",
+      required: false,
+    };
+
+    const profileWithCapitalizedKey: Profile = {
+      id: "profile-1",
+      name: "Academic",
+      values: {
+        Designation: "Engineer",
+      },
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    expect(suggestProfileKey(jobTitleField, profileWithCapitalizedKey)).toBe("Designation");
+  });
+
+  it("normalizes profile aliases like keys when suggesting matches", () => {
+    const jobTitleField: DetectedField = {
+      id: "job-title",
+      label: "Job Title",
+      normalizedLabel: "job title",
+      type: "text",
+      required: false,
+    };
+
+    const profileWithHyphenAlias: Profile = {
+      id: "profile-1",
+      name: "Academic",
+      values: {
+        customRole: "Engineer",
+      },
+      aliases: {
+        customRole: ["job-title"],
+      },
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    expect(suggestProfileKey(jobTitleField, profileWithHyphenAlias)).toBe("customRole");
+  });
 });

@@ -52,4 +52,9 @@ describe("form-key", () => {
       createFormKey("https://docs.google.com/forms/d/e/1FAIpQLSd123abcXYZ/viewform", "Registration", ["Name"]),
     ).toBe("1FAIpQLSd123abcXYZ");
   });
+
+  it("requires a standard HTTPS Google Forms origin", () => {
+    expect(extractGoogleFormId("http://docs.google.com/forms/d/e/demo/viewform")).toBeNull();
+    expect(extractGoogleFormId("https://docs.google.com:8443/forms/d/e/demo/viewform")).toBeNull();
+  });
 });
